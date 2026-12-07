@@ -31,7 +31,7 @@ def transcribe_recording(model, captured: CapturedAudio, settings: Settings,
         if not is_silent(chunk):
             result = model.transcribe(chunk, language=settings.language, keywords=settings.keywords)
             if not isinstance(result, dict) or not isinstance(result.get("text"), str):
-                raise RuntimeError("Whistle returned an invalid transcript.")
+                raise RuntimeError("Speech recognizer returned an invalid transcript.")
             texts.append(result["text"].strip())
         if progress:
             progress(index, len(chunks))
@@ -39,14 +39,21 @@ def transcribe_recording(model, captured: CapturedAudio, settings: Settings,
             "seconds": time.perf_counter() - started, "chunks": len(chunks)}
 
 
-def worker_main(root: str, requests, responses) -> None:
+def worker_main(root: str, requests, responses, recognizer: str = "whistle") -> None:
     try:
         directory = Path(root)
-        configure_environment(directory)
-        verify_runtime(directory)
-        import needle
+        if recognizer == "turbo":
+            from .whisper import load_turbo_model
 
-        model = needle.Whistle(weights=str(directory / "models" / "whistle.cact"))
+            model = load_turbo_model(directory)
+        elif recognizer == "whistle":
+            configure_environment(directory)
+            verify_runtime(directory)
+            import needle
+
+            model = needle.Whistle(weights=str(directory / "models" / "whistle.cact"))
+        else:
+            raise RuntimeError("Unknown speech model selection.")
         responses.put({"kind": "ready"})
     except Exception as exc:
         responses.put({"kind": "error", "request_id": None, "message": str(exc)})
@@ -95,6 +102,7 @@ class EngineService:
         self._pending: str | None = None
         self._deadline = 0.0
         self.ready = False
+        self.recognizer = "whistle"
 
     def start(self) -> None:
         self.close()
@@ -106,7 +114,7 @@ class EngineService:
             if hasattr(connection, "_ignore_epipe"):
                 connection._ignore_epipe = True
         self._process = self._context.Process(target=worker_main,
-                args=(str(self.root), self._requests, self._responses), daemon=True)
+                args=(str(self.root), self._requests, self._responses, self.recognizer), daemon=True)
         self._process.start()
         self._deadline = time.monotonic() + 90
 

@@ -47,6 +47,7 @@ class TrayApplication(QObject):
             self.settings = replace(self.settings, hotkey=hotkey_override).validate()
         self.session = Session()
         self.engine = engine if engine is not None else EngineService(root)
+        self.engine.recognizer = self.settings.recognizer
         self.recorder_factory = recorder_factory
         self.recorder = None
         self.record_settings = None
@@ -346,6 +347,16 @@ class TrayApplication(QObject):
             self._hotkey_error = None
         self.settings = new
         self.window.apply_settings(new)
+        if new.recognizer != old.recognizer:
+            self.session.reset(reload=True)
+            self.engine.recognizer = new.recognizer
+            try:
+                self.engine.start()
+                self.set_status(f"Loading {new.recognizer.title()} speech model…")
+            except Exception as exc:
+                self.session.fail()
+                self.set_status(f"Could not load the selected speech model: {exc}")
+            return
         self.set_status("Settings saved.")
 
     def quit(self) -> None:

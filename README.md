@@ -1,10 +1,10 @@
 # Whistle Dictation
 
 Local speech-to-text for Windows. Click a textbox, press **Ctrl+Alt+Shift+Space**,
-speak, and press the shortcut again. Whistle transcribes your recording on the
-CPU and the app types the completed text at your cursor.
+speak, and press the shortcut again. Whisper large-v3-turbo transcribes on the
+CPU by default; Whistle remains available in Settings as a compact fallback.
 
-**Version 0.1.0 · Initial experimental release · Windows AMD64**
+**Version 0.2.0 · Experimental · Windows AMD64**
 
 [Download Windows release](https://github.com/smafnan/whistle-dictation/releases/latest)
 · [User guide](docs/USER_GUIDE.md)
@@ -22,14 +22,15 @@ CPU and the app types the completed text at your cursor.
 - Cancellation and transcript recovery when recognition or insertion needs attention.
 - Unicode text delivery that preserves your clipboard and never presses Enter.
 
-This release implements dictation. Meeting captions, translation, speech-model
-fine-tuning, and live incremental text are future work.
+Both recognizers run speech locally. Setup downloads the Whisper Turbo model
+(about 1.62 GB) and dependencies. The portable app is larger. Meeting captions,
+translation, speech-model fine-tuning, and live incremental text remain future work.
 
 ## Install
 
 ### Portable Windows release
 
-1. Download `WhistleDictation-v0.1.0-windows-x64.zip` from
+1. Download `WhistleDictation-v0.2.0-windows-x64.zip` from
    [GitHub Releases](https://github.com/smafnan/whistle-dictation/releases/latest).
 2. Extract the entire archive to a folder you can write to. Keep the executable,
    `_internal/`, `models/`, and supporting files together.
@@ -55,11 +56,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Setup.ps1 -SkipDev
 .\Run.cmd
 ```
 
-Setup creates `.venv/`, installs the locked dependencies, downloads the pinned
-Whistle model and native runtime, verifies their hashes, and runs a runtime check.
-Internet access is needed for setup; normal dictation uses the local artifacts.
-The model is about 17 MB, while Qt, Python, and other dependencies make the full
-application considerably larger. Omit `-SkipDev` to install development tools too.
+Setup creates `.venv/`, installs locked dependencies, and downloads the pinned
+Whistle runtime and Whisper Turbo model. It verifies their hashes and loads the
+selected engine. Allow several gigabytes for model/app files and temporary
+download space. Dictation uses local files after setup. Omit `-SkipDev` to install
+development tools too.
 
 ## First dictation
 
@@ -69,7 +70,8 @@ application considerably larger. Omit `-SkipDev` to install development tools to
 3. Press **Ctrl+Alt+Shift+Space**, speak, then press it again and release the keys.
 4. Keep the same field focused until processing completes and your text appears.
 
-Open **Settings** to choose your microphone, language, shortcut, and vocabulary.
+Open **Settings** to choose Whisper Turbo or Whistle, your microphone, language,
+shortcut, and vocabulary.
 If Windows reports that the shortcut is unavailable, choose another. Closing the
 window keeps the app running in the tray; use the tray menu's **Quit** to exit.
 
@@ -127,6 +129,7 @@ is established by the synthetic speech results.
 | [Acceptance checklist](docs/ACCEPTANCE.md) | Application compatibility, live speech, and performance evaluation |
 | [Validation record](docs/VALIDATION.md) | Measured results and outstanding manual checks |
 | [Runtime findings](docs/runtime-findings.md) | Pinned Whistle API, artifacts, hashes, and integration constraints |
+| [Accuracy upgrade investigation](docs/ACCURACY_UPGRADE.md) | Accent-focused English evaluation and recognition adaptation plan |
 | [Third-party components](THIRD_PARTY.md) | Dependency attribution and bundled license resources |
 
 For development, run `Setup.ps1` without `-SkipDev`, then follow the

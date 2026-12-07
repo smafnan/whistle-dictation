@@ -12,6 +12,7 @@ data/
 models/*
 !models/.gitkeep
 !models/README.md
+!models/WHISPER-MIT-LICENSE.txt
 *.wav
 *.log
 .env

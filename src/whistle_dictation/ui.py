@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from .audio import input_devices
 from .config import Settings
+from .config import RECOGNIZERS
 
 STYLE = """
 QWidget { background: #111820; color: #edf3f8; font-family: 'Segoe UI'; font-size: 14px; }
@@ -159,7 +160,7 @@ class SettingsDialog(QDialog):
         self.settings = settings
         self.result_settings = None
         self.setWindowTitle("Dictation settings")
-        self.resize(620, 660)
+        self.resize(620, 710)
         layout = QVBoxLayout(self)
         form = QFormLayout()
         self.hotkey = QLineEdit(settings.hotkey)
@@ -171,6 +172,19 @@ class SettingsDialog(QDialog):
             self.language.addItem(label, code)
         self.language.setCurrentIndex(self.language.findData(settings.language))
         form.addRow("Spoken language", self.language)
+        self.recognizer = QComboBox()
+        for label, value in (("Whisper large-v3-turbo (offline, CPU)", "turbo"),
+                             ("Whistle 16.9 MB (offline)", "whistle")):
+            if value in RECOGNIZERS:
+                self.recognizer.addItem(label, value)
+        self.recognizer.setCurrentIndex(self.recognizer.findData(settings.recognizer))
+        form.addRow("Speech model", self.recognizer)
+        self.model_note = QLabel(
+            "Whisper Turbo uses about 1.6 GB of local model files and CPU INT8. "
+            "Run Setup.ps1 to install it. Both models run offline after setup."
+        )
+        self.model_note.setWordWrap(True)
+        self.model_note.setObjectName("muted")
         self.microphone = QComboBox()
         self.microphone.addItem("Windows default microphone", None)
         try:
@@ -190,6 +204,7 @@ class SettingsDialog(QDialog):
         self.maximum.setValue(settings.max_record_seconds)
         form.addRow("Recording limit", self.maximum)
         layout.addLayout(form)
+        layout.addWidget(self.model_note)
         self.cleanup = QCheckBox("Capitalize the first character and tidy punctuation spacing")
         self.cleanup.setChecked(settings.cleanup)
         self.punctuation = QCheckBox("Add a final period when punctuation is missing")
@@ -230,7 +245,8 @@ class SettingsDialog(QDialog):
                 replacements[source] = target
             from .win32 import parse_hotkey
             settings = replace(self.settings, hotkey=parse_hotkey(self.hotkey.text()).canonical,
-                language=self.language.currentData(), microphone=self.microphone.currentData(),
+                language=self.language.currentData(), recognizer=self.recognizer.currentData(),
+                microphone=self.microphone.currentData(),
                 max_record_seconds=self.maximum.value(), cleanup=self.cleanup.isChecked(),
                 terminal_punctuation=self.punctuation.isChecked(), trailing_space=self.space.isChecked(),
                 keywords=list(dict.fromkeys(line.strip() for line in self.keywords.toPlainText().splitlines() if line.strip())),

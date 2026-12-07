@@ -1,5 +1,21 @@
 # Whistle Dictation architecture and delivery plan
 
+## Whisper Turbo update — 7 October 2026
+
+New source installs default to `turbo`: a revision-pinned
+Whisper large-v3-turbo CTranslate2 checkpoint, loaded on CPU with INT8 through
+faster-whisper in the existing serialized worker. The download verifies the
+1.62 GB `model.bin` against its upstream SHA256; runtime loading is offline.
+Settings can select the original Whistle recognizer as a compact fallback.
+
+The app bundles the inference runtime and model in portable builds. The Windows
+bundle therefore grows by about 1.6 GB. The current build environment cannot
+reach PyPI or Hugging Face, so dependency installation, checkpoint download,
+portable rebuild, inference latency, and live speech accuracy remain unverified.
+The previous v0.1.0 release remains the Whistle-only build until a verified new
+portable release is produced. Source-level personal-voice WER comparisons require
+examples selected by the user; no meeting recordings are automatically collected.
+
 Baseline: 5 October 2026. This document describes the implemented Windows
 dictation prototype and the work required to establish reliable use on the
 intended computer. Implementation and automated contracts are distinct from

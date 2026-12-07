@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 LANGUAGES = {"en", "de", "fr", "es", "it", "nl", "pl"}
+RECOGNIZERS = {"turbo", "whistle"}
 
 
 class ConfigError(ValueError):
@@ -17,6 +18,7 @@ class ConfigError(ValueError):
 class Settings:
     hotkey: str = "Ctrl+Alt+Shift+Space"
     language: str | None = "en"
+    recognizer: str = "turbo"
     microphone: int | None = None
     max_record_seconds: int = 300
     cleanup: bool = True
@@ -24,7 +26,7 @@ class Settings:
     trailing_space: bool = True
     keywords: list[str] = field(default_factory=list)
     replacements: dict[str, str] = field(default_factory=dict)
-    inference_timeout_seconds: int = 180
+    inference_timeout_seconds: int = 300
 
     def validate(self) -> Settings:
         from .win32 import NativeError, parse_hotkey
@@ -35,6 +37,8 @@ class Settings:
             raise ConfigError(str(exc)) from exc
         if self.language is not None and self.language not in LANGUAGES:
             raise ConfigError("Choose a supported language or automatic detection.")
+        if self.recognizer not in RECOGNIZERS:
+            raise ConfigError("Choose Whisper Turbo or Whistle as the speech model.")
         if self.microphone is not None and (type(self.microphone) is not int or self.microphone < 0):
             raise ConfigError("Microphone must be an input device index or null.")
         if type(self.max_record_seconds) is not int or not 10 <= self.max_record_seconds <= 900:

@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from .runtime import app_directory, configure_environment, download_runtime, verify_runtime
+from .whisper import download_turbo, load_turbo_model, verify_turbo
 
 
 def doctor(root: Path) -> int:
@@ -23,9 +24,20 @@ def doctor(root: Path) -> int:
         from .audio import input_devices
 
         started = time.perf_counter()
-        model = needle.Whistle(weights=str(root / "models" / "whistle.cact"))
+        from .config import load_settings
+        settings = load_settings(root / "data" / "settings.json")
+        if settings.recognizer == "turbo":
+            verify_turbo(root)
+            model = load_turbo_model(root)
+            report["recognizer"] = "whisper-large-v3-turbo-cpu-int8"
+            report["silence_result"] = model.transcribe(
+                np.zeros(16000, dtype=np.float32), language="en", keywords=[])
+        else:
+            model = needle.Whistle(weights=str(root / "models" / "whistle.cact"))
+            report["recognizer"] = "whistle"
+            report["silence_result"] = model.transcribe(
+                np.zeros(16000, dtype=np.float32), language="en")
         report["load_seconds"] = round(time.perf_counter() - started, 3)
-        report["silence_result"] = model.transcribe(np.zeros(16000, dtype=np.float32), language="en")
         report["microphones"] = input_devices()
         from .win32 import INPUT
         report["input_struct_bytes"] = ctypes.sizeof(INPUT)
@@ -38,9 +50,10 @@ def doctor(root: Path) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     multiprocessing.freeze_support()
-    parser = argparse.ArgumentParser(description="Local Windows hotkey dictation with Whistle.")
+    parser = argparse.ArgumentParser(description="Local Windows hotkey dictation with Whisper Turbo or Whistle.")
     parser.add_argument("--root", type=Path, default=app_directory(), help="Portable app directory")
     parser.add_argument("--download-model", action="store_true", help="Download verified runtime; setup only")
+    parser.add_argument("--download-turbo", action="store_true", help="Download the pinned Whisper Turbo model during setup")
     parser.add_argument("--doctor", action="store_true", help="Check native engine and microphone devices")
     parser.add_argument("--hidden", action="store_true", help="Start in the tray")
     parser.add_argument("--hotkey", help="Override the shortcut for this launch")
@@ -55,15 +68,38 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             print(f"Setup failed: {exc}", file=sys.stderr)
             return 1
+    if args.download_turbo:
+        try:
+            print(json.dumps(download_turbo(root), indent=2))
+            return 0
+        except Exception as exc:
+            print(f"Whisper Turbo setup failed: {exc}", file=sys.stderr)
+            return 1
     if args.doctor:
         return doctor(root)
     configure_environment(root)
     if args.transcribe:
         try:
-            verify_runtime(root)
-            import needle
-            print(json.dumps(needle.Whistle(weights=str(root / "models" / "whistle.cact"))
-                             .transcribe(str(args.transcribe)), ensure_ascii=False, indent=2))
+            from .config import load_settings
+            settings = load_settings(root / "data" / "settings.json")
+            if settings.recognizer == "turbo":
+                import wave
+                import numpy as np
+                from .audio import CapturedAudio
+                from .engine import transcribe_recording
+                with wave.open(str(args.transcribe), "rb") as source:
+                    if source.getsampwidth() != 2 or source.getnchannels() != 1:
+                        raise ValueError("Use mono 16-bit PCM WAV for this diagnostic.")
+                    samples = np.frombuffer(source.readframes(source.getnframes()), dtype="<i2")
+                    samples = samples.astype(np.float32) / 32768
+                    result = transcribe_recording(load_turbo_model(root),
+                        CapturedAudio(samples, source.getframerate()), settings)
+            else:
+                verify_runtime(root)
+                import needle
+                result = needle.Whistle(weights=str(root / "models" / "whistle.cact"))\
+                    .transcribe(str(args.transcribe))
+            print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
         except Exception as exc:
             print(f"Transcription failed: {exc}", file=sys.stderr)

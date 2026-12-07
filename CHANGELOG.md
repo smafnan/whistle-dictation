@@ -3,6 +3,29 @@
 Changes to Whistle Dictation are recorded here. Versions follow semantic versioning;
 the 0.x series is an early release while desktop compatibility is evaluated.
 
+## [0.2.0] — 2026-10-07
+
+### Added
+
+- CPU INT8 transcription with a pinned Whisper large-v3-turbo checkpoint, available
+  offline after the one-time model download.
+- Speech model selection in Settings; the compact Cactus Whistle model remains available.
+- Revision and SHA256 checks for the Turbo model download and runtime.
+- Local example scoring for substitutions, deletions, insertions, and aggregate WER.
+
+### Changed
+
+- New installations default to Whisper Turbo. The portable Windows bundle grows by
+  roughly 1.6 GB to include the checkpoint.
+- Personal vocabulary is passed as a short prompt to Whisper and as decoder keywords
+  to Whistle; this does not fine-tune either model.
+
+### Validation
+
+- Local Whisper model download and inference remain unverified in the restricted
+  build shell; actual voice accuracy and latency also need desktop acceptance.
+- Whisper assets are revision-pinned, hash-checked, and loaded from disk offline.
+
 ## [0.1.0] — 2026-10-05
 
 First release of local Windows hotkey dictation.
@@ -43,3 +66,4 @@ First release of local Windows hotkey dictation.
 - Meeting translation and speech fine-tuning are outside this release.
 
 [0.1.0]: https://github.com/smafnan/whistle-dictation/releases/tag/v0.1.0
+[0.2.0]: https://github.com/smafnan/whistle-dictation/releases/tag/v0.2.0

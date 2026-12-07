@@ -18,7 +18,7 @@ try {
     if ($manifest.architecture -ne 'win_amd64') {
         throw 'This release script currently packages the Windows AMD64 build only.'
     }
-    foreach ($requiredFile in @('LICENSE','README.md','settings.example.json','models\libneedle.dll','models\whistle.cact','licenses\Cactus-Apache-2.0.txt','licenses\Python-LICENSE.txt')) {
+    foreach ($requiredFile in @('LICENSE','README.md','settings.example.json','models\libneedle.dll','models\whistle.cact','models\whisper-large-v3-turbo\model.bin','licenses\Cactus-Apache-2.0.txt','licenses\Python-LICENSE.txt','licenses\Whisper-Turbo-MIT.txt')) {
         if (-not (Test-Path -LiteralPath (Join-Path $sourcePath $requiredFile) -PathType Leaf)) {
             throw "Incomplete distribution: $requiredFile"
         }
@@ -45,7 +45,8 @@ try {
                 throw 'A package input escaped the distribution directory.'
             }
             $relativePath = $file.FullName.Substring($sourcePrefix.Length).Replace('\', '/')
-            if ($relativePath.StartsWith('data/', [System.StringComparison]::OrdinalIgnoreCase) -or
+            if ($relativePath.Split('/') -contains '.cache' -or
+                $relativePath.StartsWith('data/', [System.StringComparison]::OrdinalIgnoreCase) -or
                 $file.Extension -in @('.log','.wav','.pem','.key','.pfx','.p12') -or
                 $file.Name -like '.env*') { continue }
             $entryName = 'WhistleDictation/' + $relativePath

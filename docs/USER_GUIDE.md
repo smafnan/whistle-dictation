@@ -1,6 +1,6 @@
 # User guide
 
-This guide covers Whistle Dictation `v0.1.0`. For installation, start with the
+This guide covers Whistle Dictation `v0.2.0`. For installation, start with the
 [repository README](../README.md). This release is an experimental Windows tray
 application; test your microphone and intended text fields before relying on it
 for daily use.
@@ -78,6 +78,7 @@ starting dictation. Each recording uses the settings captured when it starts.
 | --- | --- | --- |
 | Global shortcut | `Ctrl+Alt+Shift+Space` | Toggle recording from another application |
 | Spoken language | English (`en`) | Choose English, German, French, Spanish, Italian, Dutch, Polish, or automatic detection |
+| Speech model | Whisper large-v3-turbo | Local CPU INT8 inference with the pinned 1.62 GB checkpoint; Whistle is an optional compact model |
 | Microphone | Windows default | Use the current default input device or select a listed device |
 | Recording limit | 300 seconds | Automatic stop, configurable from 10 to 900 seconds |
 | Capitalization and cleanup | Enabled | Capitalize the first character and remove spaces before punctuation |
@@ -103,9 +104,9 @@ Project Atlas
 ```
 
 Each phrase must be non-empty, single-line text of at most 120 characters.
-Dictionary entries influence recognition; they do not guarantee an exact match
-or train the speech model. Use terms you actually dictate, then compare results
-with and without the dictionary.
+Dictionary entries bias Whistle and provide a short vocabulary prompt to Whisper;
+they do not guarantee an exact match or train either speech model. Use terms you
+actually dictate, then compare results with and without the dictionary.
 
 ### Exact replacements
 
@@ -132,7 +133,7 @@ the portable executable. [settings.example.json](../settings.example.json)
 shows the schema; it is an example, not automatically loaded.
 
 An advanced `inference_timeout_seconds` field is available in the JSON file
-with a default of 180 seconds and an allowed range of 15–600. It is not exposed
+with a default of 300 seconds and an allowed range of 15–600. It is not exposed
 in the Settings dialog. Quit the app before manually editing the file, keep a
 backup, and use valid JSON. Unknown fields and invalid values are rejected.
 To restore defaults, quit, rename the settings file, and restart. Preserve the
@@ -182,8 +183,8 @@ not a persistent history.
 
 Logs rotate at approximately 256 KB with two backups. Dictionary entries and
 replacement text are stored in your settings even though they are excluded from
-the operational logs. The runtime is configured offline with telemetry disabled;
-initial setup downloads dependencies and model artifacts.
+the operational logs. Both recognizers run offline with telemetry disabled after
+setup. Initial setup downloads dependencies and the pinned Whisper Turbo model.
 
 **Copy transcript** explicitly places text on your clipboard, where Windows
 clipboard features and other applications may retain it. Text inserted into

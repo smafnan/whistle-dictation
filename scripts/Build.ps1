@@ -11,6 +11,10 @@ try {
     foreach ($name in @('libneedle.dll','whistle.cact','manifest.json')) {
         Copy-Item -LiteralPath (Join-Path $projectRoot "models\$name") -Destination $destination -Force
     }
+    if (-not (Test-Path -LiteralPath (Join-Path $projectRoot 'models\whisper-large-v3-turbo\model.bin'))) {
+        throw 'Whisper Turbo files are missing. Run Setup.ps1 to download the pinned model.'
+    }
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'models\whisper-large-v3-turbo') -Destination $destination -Recurse -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'docs\PORTABLE.md') -Destination 'dist\WhistleDictation\README.md' -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination 'dist\WhistleDictation' -Recurse -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'THIRD_PARTY.md') -Destination 'dist\WhistleDictation\THIRD_PARTY.md' -Force

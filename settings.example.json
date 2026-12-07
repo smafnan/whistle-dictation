@@ -1,6 +1,7 @@
 {
   "hotkey": "Ctrl+Alt+Shift+Space",
   "language": "en",
+  "recognizer": "turbo",
   "microphone": null,
   "max_record_seconds": 300,
   "cleanup": true,
@@ -8,5 +9,5 @@
   "trailing_space": true,
   "keywords": ["Whistle", "Cactus", "Meetily"],
   "replacements": {},
-  "inference_timeout_seconds": 180
+  "inference_timeout_seconds": 300
 }

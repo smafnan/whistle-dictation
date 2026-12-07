@@ -2,7 +2,7 @@ param([switch]$SkipModel, [switch]$SkipDev)
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $previousEnvironment = @{}
-foreach ($variableName in @('TEMP','TMP','PIP_CACHE_DIR','PYTHONPATH','NEEDLE_TELEMETRY','DO_NOT_TRACK')) {
+foreach ($variableName in @('TEMP','TMP','PIP_CACHE_DIR','PYTHONPATH','NEEDLE_TELEMETRY','DO_NOT_TRACK','UV_CACHE_DIR')) {
     $previousEnvironment[$variableName] = [Environment]::GetEnvironmentVariable($variableName, 'Process')
 }
 Push-Location -LiteralPath $projectRoot
@@ -30,11 +30,13 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
     if (-not $SkipModel) {
         & $pythonPath -m whistle_dictation --download-model
-        if ($LASTEXITCODE -ne 0) { throw 'Model download failed. Re-run setup when connected.' }
+        if ($LASTEXITCODE -ne 0) { throw 'Whistle runtime download failed. Setup stopped; Run.cmd is not ready.' }
+        & $pythonPath -m whistle_dictation --download-turbo
+        if ($LASTEXITCODE -ne 0) { throw 'Whisper Turbo download failed. Setup stopped; Run.cmd is not ready.' }
         & $pythonPath -m whistle_dictation --doctor
-        if ($LASTEXITCODE -ne 0) { throw 'Runtime checks failed. See the doctor output above.' }
+        if ($LASTEXITCODE -ne 0) { throw 'Model/runtime checks failed. Setup stopped; see the doctor output above.' }
     }
-    Write-Host 'Setup complete. Run Run.cmd, then use Ctrl+Alt+Shift+Space in a textbox.'
+    Write-Host 'Setup complete. Whisper Turbo is the default. Run Run.cmd, then use Ctrl+Alt+Shift+Space in a textbox.'
 } finally {
     foreach ($variableName in $previousEnvironment.Keys) {
         [Environment]::SetEnvironmentVariable($variableName, $previousEnvironment[$variableName], 'Process')

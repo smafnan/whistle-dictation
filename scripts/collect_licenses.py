@@ -41,6 +41,8 @@ def main():
     shutil.copyfile(license_path, destination / "Cactus-Apache-2.0.txt")
     shutil.copyfile(root / "LICENSE", destination / "LICENSE")
     shutil.copyfile(root / "THIRD_PARTY.md", destination / "THIRD_PARTY.md")
+    shutil.copyfile(root / "models" / "WHISPER-MIT-LICENSE.txt",
+                    destination / "Whisper-Turbo-MIT.txt")
 
 
 if __name__ == "__main__":
