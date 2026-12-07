@@ -1,3 +1,3 @@
 """Windows dictation; importing this package never opens a mic or downloads a model."""
 
-__version__ = "0.2.0"
+__version__ = "0.4.0"

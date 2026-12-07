@@ -1,8 +1,8 @@
 # Dictation accuracy upgrade
 
-Status: Whisper large-v3-turbo is the default recognizer in source settings. The
-implementation is not yet verified on the user's live audio, and Wispr Flow parity
-has not been established.
+Status: Whisper large-v3-turbo is the default recognizer in source settings, and
+Parakeet TDT 0.6B v3 is selectable as a faster CPU option. Neither is yet verified
+on the user's live audio, and Wispr Flow parity has not been established.
 
 ## Problem and current behavior
 
@@ -52,6 +52,34 @@ The default uses faster-whisper CPU INT8 and a checksum-verified, revision-pinne
 CTranslate2 checkpoint. Whistle remains selectable in Settings. Compare accuracy,
 load time, and stop-to-insertion latency before claiming that Turbo is better for
 this speaker.
+
+### Comparing recognizers on chosen recordings
+
+`scripts/compare_recognizers.py` loads each recognizer once, warms it up, and
+scores its raw output (before near-miss correction, filler removal and formatting)
+against your references. It opens no microphone and makes no network request; its
+report contains IDs, timings and error counts, not transcript text.
+
+```powershell
+$env:PYTHONPATH = Join-Path $PWD 'src'
+.\.venv\Scripts\python.exe scripts\compare_recognizers.py .cache\voice\manifest.json `
+  --recognizers parakeet turbo --output .cache\voice\report.json
+```
+
+The manifest is a JSON list of `{"id", "audio", "reference"}` entries, where
+`audio` is a mono 16-bit PCM WAV path relative to the manifest. On seven generated
+English clips (98.7 s, three Windows voices) the development machine measured:
+
+| Recognizer | Total time | Word error rate | Notes |
+| --- | --- | --- | --- |
+| Parakeet TDT 0.6B v3 | 8.4 s | 4.2% | Errors were digit formatting ("$420"); one missing space before "$" is fixed by cleanup |
+| Whisper Turbo, beam 5 | 41.0 s | 3.3% | About 5 s per clip regardless of length; also digit formatting |
+| Whisper Turbo, beam 1 | 44.2 s | 4.2% | Not faster; beam 5 kept |
+| Whistle | 6.7 s | 4.7% | Real word errors ("to morrow", "HISERA") |
+
+Synthetic voices say nothing about Pakistani or Indian English. Record the
+held-out set described below and run the same comparison before changing the
+default recognizer.
 
 For cloud recognition, first resolve the user's preference about sending speech
 to a provider and API charges. Implement provider selection explicitly; do not

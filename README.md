@@ -1,10 +1,12 @@
 # Whistle Dictation
 
-Local speech-to-text for Windows. Click a textbox, press **Ctrl+Alt+Shift+Space**,
-speak, and press the shortcut again. Whisper large-v3-turbo transcribes on the
-CPU by default; Whistle remains available in Settings as a compact fallback.
+Local speech-to-text for Windows. Click a textbox, hold **Ctrl+Alt+Shift+Space**
+while you speak and let go, or tap it once to start and again to stop. Speech is
+recognized on your computer by Whisper large-v3-turbo by default; Parakeet (several
+times faster on a CPU), Whisper small (which can translate) and the compact Whistle
+model are available in Settings.
 
-**Version 0.2.0 · Experimental · Windows AMD64**
+**Version 0.4.0 · Experimental · Windows AMD64**
 
 [Download Windows release](https://github.com/smafnan/whistle-dictation/releases/latest)
 · [User guide](docs/USER_GUIDE.md)
@@ -14,23 +16,27 @@ CPU by default; Whistle remains available in Settings as a compact fallback.
 
 ## What it does
 
-- Configurable global hotkey and a tray app that stays available when its window closes.
-- Passive recording and processing indicator designed to leave your textbox focused.
-- Local recognition in English, German, French, Spanish, Italian, Dutch, and Polish.
-- Personal dictionary, exact word/phrase replacements, and conservative text cleanup.
-- Automatic segmentation for longer recordings and a configurable recording limit.
-- Cancellation and transcript recovery when recognition or insertion needs attention.
-- Unicode text delivery that preserves your clipboard and never presses Enter.
+- Global hotkey: hold to talk, tap to keep recording, or press-to-toggle; Escape cancels.
+- Five offline models with in-app, checksum-verified downloads, and **Check my voice**,
+  which compares every downloaded model on sentences you read and lets you pick the best.
+- Recording overlay with a live level meter and "too quiet" / "too loud" warnings.
+- Personal dictionary with near-miss correction, filler-word removal, exact
+  replacements, and optional AI clean-up through a local (Ollama) or online model.
+- History of recent dictations; re-transcribe any of them with another model.
+- Text typed into the focused field after checking it did not change; optional
+  paste (clipboard restored, kept out of Win+V history) and Enter / Ctrl+Enter.
+- Optional start with Windows, always-open microphone with 0.3 s pre-roll, speaker
+  muting while recording, idle model unloading, sound themes, and command-line control.
 
-Both recognizers run speech locally. Setup downloads the Whisper Turbo model
-(about 1.62 GB) and dependencies. The portable app is larger. Meeting captions,
-translation, speech-model fine-tuning, and live incremental text remain future work.
+All recognizers run speech locally. Setup downloads Whisper Turbo (about 1.62 GB)
+and Parakeet (about 0.67 GB); other models download from **Settings → Models**.
+Live text while you speak, meeting captions and model fine-tuning remain future work.
 
 ## Install
 
 ### Portable Windows release
 
-1. Download `WhistleDictation-v0.2.0-windows-x64.zip` from
+1. Download the latest `WhistleDictation-v*-windows-x64.zip` from
    [GitHub Releases](https://github.com/smafnan/whistle-dictation/releases/latest).
 2. Extract the entire archive to a folder you can write to. Keep the executable,
    `_internal/`, `models/`, and supporting files together.
@@ -57,8 +63,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Setup.ps1 -SkipDev
 ```
 
 Setup creates `.venv/`, installs locked dependencies, and downloads the pinned
-Whistle runtime and Whisper Turbo model. It verifies their hashes and loads the
-selected engine. Allow several gigabytes for model/app files and temporary
+Whistle runtime, Whisper Turbo and Parakeet models. It verifies their hashes and
+loads the selected engine. Allow several gigabytes for model/app files and temporary
 download space. Dictation uses local files after setup. Omit `-SkipDev` to install
 development tools too.
 
@@ -67,11 +73,13 @@ development tools too.
 1. In the app, click **Test microphone**, speak a short sentence, and click
    **Stop recording**. Review the transcript; this test never types into another app.
 2. Open Notepad and click inside its text area.
-3. Press **Ctrl+Alt+Shift+Space**, speak, then press it again and release the keys.
+3. Hold **Ctrl+Alt+Shift+Space**, speak, then let go. A quick tap instead keeps
+   recording until you tap the shortcut again.
 4. Keep the same field focused until processing completes and your text appears.
 
-Open **Settings** to choose Whisper Turbo or Whistle, your microphone, language,
-shortcut, and vocabulary.
+Click **Check my voice…** to see which downloaded model understands you best, and
+open **Settings** for the shortcut behaviour, microphone, language, vocabulary,
+insertion, AI clean-up, and the other options.
 If Windows reports that the shortcut is unavailable, choose another. Closing the
 window keeps the app running in the tray; use the tray menu's **Quit** to exit.
 
@@ -81,10 +89,15 @@ microphone, shortcut, and insertion problems.
 
 ## Privacy and local storage
 
-The app does not save microphone recordings or transcript history during normal
-dictation. Audio and the latest transcript are held in memory. Recognition uses
-local model files; the runtime is configured for offline operation and publisher
-telemetry is disabled.
+Recognition always runs on your computer with local model files; the runtime is
+configured for offline operation and publisher telemetry is disabled. Recordings of
+recent dictations are kept in memory only, never written to disk. History text is
+saved to `data/history.json` only if you turn that on.
+
+Everything that could send data or act on other applications is off by default.
+With AI clean-up on, transcript text (never audio) goes to the server you choose;
+the default is Ollama on this computer. API keys are read from an environment
+variable you name and never stored.
 
 `data/settings.json` stores your settings, dictionary, and replacements.
 `data/app.log` contains bounded, rotating operational logs such as durations,
@@ -92,9 +105,10 @@ character counts, and error categories, without speech text, audio, dictionary
 entries, or window titles. Source installs keep `data/` in the project; portable
 installs keep it beside the executable. These local files are excluded from Git.
 
-Automatic insertion does not modify the clipboard. **Copy transcript** intentionally
-replaces its contents, and the destination application's own storage rules apply
-to text you insert. The app does not configure Windows startup.
+By default insertion types the text and leaves the clipboard alone; the optional
+paste method restores your clipboard afterwards. **Copy transcript** intentionally
+replaces its contents. The app adds itself to Windows startup only if you turn on
+**Start with Windows**.
 
 ## Current limits and validation
 
@@ -112,6 +126,10 @@ before copying after partial delivery.
 
 The initial build passed **156 automated tests and 19 subtests**, native model
 diagnostics, synthetic speech recognition, and source/portable startup checks.
+Version 0.4.0 passes **371 automated tests and 19 subtests** from source; its
+portable build has not been produced yet. Native checks are listed in the
+[changelog](CHANGELOG.md); live microphone use, pasting and Enter in real
+applications still need desktop checks.
 Live microphone quality and actual insertion into your intended applications
 remain desktop acceptance work. Those results are recorded in the
 [validation record](docs/VALIDATION.md), with a reproducible manual checklist in

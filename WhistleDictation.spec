@@ -6,7 +6,7 @@ project = Path(SPECPATH)
 all_binaries = []
 all_datas = collect_data_files('_sounddevice_data')
 all_hiddenimports = ['needle.agent.whistle', 'needle.agent.fetch', 'soxr', 'sounddevice', '_cffi_backend']
-for package in ('faster_whisper', 'ctranslate2', 'tokenizers', 'av', 'onnxruntime'):
+for package in ('faster_whisper', 'ctranslate2', 'tokenizers', 'av', 'onnxruntime', 'onnx_asr'):
     package_datas, package_binaries, package_hiddenimports = collect_all(package)
     all_datas.extend(package_datas)
     all_binaries.extend(package_binaries)

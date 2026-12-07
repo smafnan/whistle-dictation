@@ -72,7 +72,8 @@ class MicrophoneRecorder:
     ``close`` aborts and discards audio and is safe to call repeatedly.
     """
 
-    def __init__(self, device: int | None = None, max_seconds: int = 300) -> None:
+    def __init__(self, device: int | None = None, max_seconds: int = 300,
+                 preroll_seconds: float = 0.0) -> None:
         if isinstance(max_seconds, bool) or not isinstance(max_seconds, int):
             raise ValueError("max_seconds must be an integer from 1 to 3600.")
         if not 1 <= max_seconds <= 3600:
@@ -94,6 +95,59 @@ class MicrophoneRecorder:
         self._overflow = False
         self._limit_reached = False
         self._capture_error: Exception | None = None
+        self._level = 0.0
+        self._loudest = 0.0
+        self._clipped = 0
+        # Standby: the stream stays open between recordings and keeps the last
+        # preroll_seconds of audio, so the first word is not cut off.
+        self.preroll_seconds = max(0.0, float(preroll_seconds))
+        self._standby = False
+        self._ring: list[np.ndarray] = []
+        self._ring_samples = 0
+
+    @property
+    def standby(self) -> bool:
+        return self._standby and self._stream is not None
+
+    def open_standby(self) -> None:
+        """Open the microphone now and keep it open; start()/stop() then reuse it."""
+        with self._lifecycle_lock:
+            if self._stream is not None:
+                return
+            self._standby = True
+            try:
+                self._open_stream(recording=False)
+            except Exception:
+                self._standby = False
+                raise
+
+    def discard(self) -> None:
+        """Drop the current recording; a standby stream stays open, otherwise close."""
+        if not self.standby:
+            self.close()
+            return
+        with self._lock:
+            self._recording = False
+            self._chunks = []
+            self._sample_count = 0
+
+    @property
+    def level(self) -> float:
+        """RMS of the latest callback block (0..1), for a live input meter."""
+        with self._lock:
+            return self._level
+
+    @property
+    def loudest(self) -> float:
+        """Highest block RMS since the recording started."""
+        with self._lock:
+            return self._loudest
+
+    @property
+    def clipped(self) -> int:
+        """Samples at or near full scale since the recording started."""
+        with self._lock:
+            return self._clipped
 
     @property
     def elapsed(self) -> float:
@@ -107,54 +161,87 @@ class MicrophoneRecorder:
 
     def start(self) -> None:
         with self._lifecycle_lock:
+            if self.standby and not getattr(self._stream, "active", True):
+                # The device stopped (for example it was unplugged): reopen it.
+                stale, self._stream = self._stream, None
+                try:
+                    stale.close()
+                except Exception:
+                    pass
+                self._open_stream(recording=False)
+            if self.standby:
+                with self._lock:
+                    if self._recording:
+                        raise RuntimeError("Microphone is already recording.")
+                    self._reset_capture()
+                    # The pre-roll becomes the start of this recording.
+                    self._chunks, self._ring = self._ring, []
+                    self._sample_count, self._ring_samples = self._ring_samples, 0
+                    self._recording = True
+                return
             with self._lock:
                 if self._recording or self._stream is not None:
                     raise RuntimeError("Microphone is already recording.")
-            sounddevice = importlib.import_module("sounddevice")
-            device = sounddevice.query_devices(self.device, "input")
-            if device["max_input_channels"] < 1:
-                raise RuntimeError("The selected device has no microphone input.")
-            rate = float(device["default_samplerate"])
-            if not math.isfinite(rate) or rate <= 0:
-                raise RuntimeError("The microphone reported an invalid sample rate.")
-            sample_rate = int(round(rate))
-            if sample_rate < 1:
-                raise RuntimeError("The microphone reported an invalid sample rate.")
-            stream = sounddevice.InputStream(
-                device=self.device,
-                samplerate=sample_rate,
-                channels=1,
-                dtype="float32",
-                callback=self._callback,
-            )
+            self._open_stream(recording=True)
+
+    def _reset_capture(self) -> None:
+        self._chunks = []
+        self._sample_count = 0
+        self._max_samples = min(self._sample_rate * self.max_seconds, MAX_CAPTURE_SAMPLES)
+        self._overflow = False
+        self._limit_reached = False
+        self._capture_error = None
+        self._level = self._loudest = 0.0
+        self._clipped = 0
+
+    def _open_stream(self, *, recording: bool) -> None:
+        sounddevice = importlib.import_module("sounddevice")
+        device = sounddevice.query_devices(self.device, "input")
+        if device["max_input_channels"] < 1:
+            raise RuntimeError("The selected device has no microphone input.")
+        rate = float(device["default_samplerate"])
+        if not math.isfinite(rate) or rate <= 0:
+            raise RuntimeError("The microphone reported an invalid sample rate.")
+        sample_rate = int(round(rate))
+        if sample_rate < 1:
+            raise RuntimeError("The microphone reported an invalid sample rate.")
+        stream = sounddevice.InputStream(
+            device=self.device,
+            samplerate=sample_rate,
+            channels=1,
+            dtype="float32",
+            callback=self._callback,
+        )
+        with self._lock:
+            self._sample_rate = sample_rate
+            self._reset_capture()
+            self._ring, self._ring_samples = [], 0
+            self._stream = stream
+            self._recording = recording
+        try:
+            stream.start()
+        except Exception:
             with self._lock:
+                self._recording = False
+                self._stream = None
                 self._chunks = []
                 self._sample_count = 0
-                self._sample_rate = sample_rate
-                self._max_samples = min(sample_rate * self.max_seconds, MAX_CAPTURE_SAMPLES)
-                self._overflow = False
-                self._limit_reached = False
-                self._capture_error = None
-                self._stream = stream
-                self._recording = True
             try:
-                stream.start()
+                stream.close()
             except Exception:
-                with self._lock:
-                    self._recording = False
-                    self._stream = None
-                    self._chunks = []
-                    self._sample_count = 0
-                try:
-                    stream.close()
-                except Exception:
-                    pass
-                raise
+                pass
+            raise
 
     def _callback(self, indata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
         del time_info
         with self._lock:
             if not self._recording:
+                if self._standby and self.preroll_seconds > 0:
+                    keep = int(self.preroll_seconds * self._sample_rate)
+                    self._ring.append(np.array(indata[:frames, 0], dtype=np.float32, copy=True))
+                    self._ring_samples += len(self._ring[-1])
+                    while self._ring and self._ring_samples - len(self._ring[0]) >= keep:
+                        self._ring_samples -= len(self._ring.pop(0))
                 return
             self._overflow |= bool(getattr(status, "input_overflow", False))
             if self._limit_reached:
@@ -167,6 +254,9 @@ class MicrophoneRecorder:
                     chunk = np.array(indata[:count, 0], dtype=np.float32, copy=True)
                     self._chunks.append(chunk)
                     self._sample_count += count
+                    self._level = float(np.sqrt(np.mean(np.square(chunk, dtype=np.float64))))
+                    self._loudest = max(self._loudest, self._level)
+                    self._clipped += int(np.count_nonzero(np.abs(chunk) >= 0.999))
                 self._limit_reached = self._sample_count >= self._max_samples
             except Exception as error:
                 # The owner will surface the callback failure from stop().
@@ -175,6 +265,18 @@ class MicrophoneRecorder:
 
     def stop(self) -> CapturedAudio:
         with self._lifecycle_lock:
+            if self.standby:
+                with self._lock:
+                    if not self._recording:
+                        raise RuntimeError("Microphone is not recording.")
+                    self._recording = False
+                    chunks, self._chunks = self._chunks, []
+                    sample_rate, overflow, capture_error = self._sample_rate, self._overflow, self._capture_error
+                    self._sample_count = 0
+                if capture_error is not None:
+                    raise RuntimeError("Microphone capture failed.") from capture_error
+                samples = np.concatenate(chunks) if chunks else np.empty(0, dtype=np.float32)
+                return CapturedAudio(samples=samples, sample_rate=sample_rate, overflow=overflow)
             with self._lock:
                 if self._stream is None:
                     raise RuntimeError("Microphone is not recording.")
@@ -214,6 +316,8 @@ class MicrophoneRecorder:
                 self._overflow = False
                 self._limit_reached = False
                 self._capture_error = None
+                self._standby = False
+                self._ring, self._ring_samples = [], 0
             if stream is not None:
                 try:
                     stream.abort()

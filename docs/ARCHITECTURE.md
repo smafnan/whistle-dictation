@@ -1,6 +1,60 @@
 # Whistle Dictation architecture and delivery plan
 
+## Handy parity update (0.4.0) — 7 December 2026
+
+New modules and the boundaries they keep:
+
+| Module | Role |
+| --- | --- |
+| `models.py` | Catalog of five offline models; pinned revision and SHA256 per file; download, verify, remove, load. `engine.load_recognizer` delegates here. |
+| `vad.py` | Silero VAD from faster-whisper; `FilteredRecognizer` wraps Whistle so every model decodes voiced audio only. |
+| `sidecar.py` | `SideRunner` runs recordings through other models in short-lived `EngineService` workers, one model at a time; used by re-transcription and the voice check, never touching the dictation worker or session. |
+| `history.py` | Recent dictations; audio in memory under a 96 MB budget; optional text-only `data/history.json`. |
+| `postprocess.py` | Optional AI clean-up (OpenAI-compatible chat endpoint) and rewrite command; runs on a worker thread and reports back through a Qt signal; output reduced to one line. |
+| `clipboard.py` | Optional paste: message-only owner window, snapshot of memory-based formats, clipboard-history exclusion formats, focus checks, sequence-checked restore. |
+| `control.py` | `QLocalServer` restricted to the current user; fixed verbs; second launches write to the pipe synchronously. |
+| `system.py` | Core Audio speaker mute (vtable slots checked against the SDK headers) and the HKCU Run value. |
+| `feedback.py` | Synthesized cue themes with volume, or user WAV files. |
+
+Controller changes: the session gains `SLEEPING`, and `start(early=True)` lets a
+recording begin while the model loads or sleeps; the audio is queued and
+submitted when the worker reports ready. Results go through optional
+post-processing while the session stays `PROCESSING` (so Escape and cancel still
+apply), then delivery (type or paste, optional Enter) and history. Escape and the
+AI shortcut are separate `GlobalHotkey` listeners with their own ids, held only
+while needed. Engine failures keep the recording as a history entry.
+
+## Handy-style update (0.3.0) — 7 December 2026
+
+Behaviour adopted from the open-source Handy dictation app, reimplemented here:
+
+- **Parakeet recognizer.** `parakeet.py` loads the pinned Parakeet TDT 0.6B v3
+  ONNX INT8 export through onnx-asr in the same isolated worker, after checking the
+  SHA256 of all five files. Parakeet has no voice-activity filter, so audio first
+  passes through the Silero VAD bundled with faster-whisper and only voiced spans
+  are decoded. `engine.load_recognizer` is the single loader for the worker,
+  `--doctor`, `--transcribe` and `scripts/compare_recognizers.py`.
+- **Hold-or-toggle shortcut.** `RegisterHotKey` reports only presses, so after each
+  press the hotkey thread polls the main key with `GetAsyncKeyState` and emits a
+  release signal with the hold time. The controller only lets the release that
+  belongs to the press which started the current recording stop it; a hold of
+  0.3 s or more stops on release, a shorter tap keeps recording.
+- **Correction before formatting.** `correction.py` (ported from Handy, MIT) applies
+  near-miss vocabulary correction and filler/stutter removal in the worker, before
+  exact replacements and cleanup. `engine.recognize_samples` returns the raw text so
+  benchmarks score recognition without this clean-up.
+- **Sound cues.** `feedback.py` synthesizes two short tones, writes them under
+  `data/sounds/` and plays them asynchronously. The start cue plays after the
+  microphone has opened.
+
+On the development machine, seven generated English clips (98.7 s) took 8.4 s with
+Parakeet and 41.0 s with Whisper Turbo after warm-up; Turbo's beam size 1 was not
+faster. Whisper Turbo stays the default until Parakeet is measured on the user's
+own voice and accent.
+
 ## Whisper Turbo update — 7 October 2026
+
+_Historical; the 0.3.0 and 0.4.0 sections above supersede its open items: Turbo download, inference and latency were later verified on the development machine._
 
 New source installs default to `turbo`: a revision-pinned
 Whisper large-v3-turbo CTranslate2 checkpoint, loaded on CPU with INT8 through
@@ -84,8 +138,8 @@ flowchart LR
 
 The Qt main thread owns widgets, session state, microphone lifecycle, response
 polling, and text delivery. It polls every 100 ms. The hotkey listener owns its
-Win32 message loop on a dedicated daemon thread and emits a Qt signal; it does
-not manipulate widgets. PortAudio owns audio callbacks. Callbacks copy samples
+Win32 message loop on a dedicated daemon thread and emits Qt signals for the
+press and, after polling the key, its release; it does not manipulate widgets. PortAudio owns audio callbacks. Callbacks copy samples
 from reusable device buffers under a lock and enforce capture limits, without
 model calls or stream lifecycle operations.
 

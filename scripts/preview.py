@@ -21,8 +21,21 @@ def main():
     window.status.setText("Ready — click your textbox and press the shortcut.")
     window.cancel_button.setEnabled(False)
     window.retry_button.setEnabled(False)
-    window.transcript.setPlainText("This is a test of local voice dictation. Please schedule a meeting for tomorrow morning.")
-    window.details.setText("Example transcript")
+    import time
+
+    from whistle_dictation.history import HistoryEntry
+
+    now = time.time()
+    entries = [  # synthetic examples only
+        HistoryEntry("This is a test of local voice dictation. Please schedule a meeting for tomorrow morning.",
+                     "", "turbo", 4.8, 6.3, created=now),
+        HistoryEntry("Please send the updated proposal to the whole team before the meeting.", "",
+                     "parakeet", 0.6, 4.1, note="re-transcribed", created=now - 120),
+    ]
+    window.show_history(entries, entries[0].id)
+    window.transcript.setPlainText(entries[0].text)
+    window.details.setText("Whisper large-v3-turbo · 4.80s")
+    window.rerun_model.addItem("with Parakeet TDT 0.6B v3", "parakeet")
     window.show()
     application.processEvents()
     output = Path(__file__).resolve().parents[1] / "docs" / "app-preview.png"

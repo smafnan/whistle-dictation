@@ -18,7 +18,7 @@ try {
     if ($manifest.architecture -ne 'win_amd64') {
         throw 'This release script currently packages the Windows AMD64 build only.'
     }
-    foreach ($requiredFile in @('LICENSE','README.md','settings.example.json','models\libneedle.dll','models\whistle.cact','models\whisper-large-v3-turbo\model.bin','licenses\Cactus-Apache-2.0.txt','licenses\Python-LICENSE.txt','licenses\Whisper-Turbo-MIT.txt')) {
+    foreach ($requiredFile in @('LICENSE','README.md','settings.example.json','models\libneedle.dll','models\whistle.cact','models\whisper-large-v3-turbo\model.bin','models\parakeet-tdt-0.6b-v3\encoder-model.int8.onnx','licenses\Cactus-Apache-2.0.txt','licenses\Python-LICENSE.txt','licenses\Whisper-Turbo-MIT.txt','licenses\Parakeet-CC-BY-4.0-NOTICE.txt')) {
         if (-not (Test-Path -LiteralPath (Join-Path $sourcePath $requiredFile) -PathType Leaf)) {
             throw "Incomplete distribution: $requiredFile"
         }

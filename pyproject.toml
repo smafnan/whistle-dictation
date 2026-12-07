@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "whistle-dictation"
-version = "0.2.0"
-description = "Local Windows hotkey dictation with Whisper Turbo or Cactus Whistle"
+version = "0.4.0"
+description = "Local Windows hotkey dictation with offline Whisper, Parakeet or Cactus Whistle models"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -13,6 +13,7 @@ requires-python = ">=3.12,<3.14"
 dependencies = [
   "cactus-needle[mic]==3.1.0",
   "faster-whisper==1.2.1",
+  "onnx-asr==0.12.0",
   "PySide6>=6.8,<7",
   "numpy>=2,<3",
   "sounddevice>=0.5,<0.6",
@@ -37,7 +38,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
-markers = ["integration: requires the downloaded Whistle runtime"]
+markers = ["integration: requires downloaded models or the Whistle runtime"]
 
 [tool.ruff]
 line-length = 100

@@ -342,8 +342,10 @@ def test_worker_initialization_failure_returns_useful_error(tmp_path, monkeypatc
     def fail(_):
         raise RuntimeError("checksum mismatch")
 
-    monkeypatch.setattr(engine, "configure_environment", lambda _: None)
-    monkeypatch.setattr(engine, "verify_runtime", fail)
+    from whistle_dictation import models
+
+    monkeypatch.setattr(models, "configure_environment", lambda _: None)
+    monkeypatch.setattr(models, "verify_runtime", fail)
     requests, responses = FakeQueue(), FakeQueue()
     engine.worker_main(str(tmp_path), requests, responses)
     assert responses.get_nowait() == {
@@ -354,8 +356,13 @@ def test_worker_initialization_failure_returns_useful_error(tmp_path, monkeypatc
 
 def test_worker_recovers_from_request_error_and_keeps_request_ids(tmp_path, monkeypatch):
     model = FakeModel([RuntimeError("bad clip"), {"text": "second clip"}])
-    monkeypatch.setattr(engine, "configure_environment", lambda _: None)
-    monkeypatch.setattr(engine, "verify_runtime", lambda _: {})
+    from whistle_dictation import vad
+
+    from whistle_dictation import models
+
+    monkeypatch.setattr(vad, "speech_only", lambda samples: samples)  # synthetic tone, not speech
+    monkeypatch.setattr(models, "configure_environment", lambda _: None)
+    monkeypatch.setattr(models, "verify_runtime", lambda _: {})
     monkeypatch.setitem(sys.modules, "needle", SimpleNamespace(Whistle=lambda weights: model))
     requests, responses = FakeQueue(), FakeQueue()
     recording = captured()

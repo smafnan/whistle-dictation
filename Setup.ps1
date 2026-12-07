@@ -33,10 +33,12 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Whistle runtime download failed. Setup stopped; Run.cmd is not ready.' }
         & $pythonPath -m whistle_dictation --download-turbo
         if ($LASTEXITCODE -ne 0) { throw 'Whisper Turbo download failed. Setup stopped; Run.cmd is not ready.' }
+        & $pythonPath -m whistle_dictation --download-parakeet
+        if ($LASTEXITCODE -ne 0) { throw 'Parakeet download failed. Setup stopped; Run.cmd is not ready.' }
         & $pythonPath -m whistle_dictation --doctor
         if ($LASTEXITCODE -ne 0) { throw 'Model/runtime checks failed. Setup stopped; see the doctor output above.' }
     }
-    Write-Host 'Setup complete. Whisper Turbo is the default. Run Run.cmd, then use Ctrl+Alt+Shift+Space in a textbox.'
+    Write-Host 'Setup complete. Whisper Turbo is the default; Parakeet is available in Settings. Run Run.cmd, then hold or tap Ctrl+Alt+Shift+Space in a textbox.'
 } finally {
     foreach ($variableName in $previousEnvironment.Keys) {
         [Environment]::SetEnvironmentVariable($variableName, $previousEnvironment[$variableName], 'Process')

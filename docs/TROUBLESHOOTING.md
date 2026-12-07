@@ -27,8 +27,14 @@ and published checksums. This project does not supply code signing in `v0.1.0`.
 ## Shortcut does not start listening
 
 Open the main window and confirm that the engine is **Ready** and the Settings
-dialog is closed. A second shortcut press stops recording; presses while the
-engine is processing do not start another session.
+dialog is closed. With the default behaviour, letting go of a held shortcut stops
+recording, and after a quick tap the next press stops it; presses while the engine
+is processing do not start another session.
+
+If recording stops as soon as you let go but you meant to keep talking, tap the
+shortcut instead of holding it, or choose **Press to start, press again to stop**
+under **Shortcut behaviour** in Settings. Recording ends when you let go of any key
+of the shortcut, not only the last one.
 
 If the status says **Shortcut unavailable**, choose a different combination in
 **Settings**. Windows or another application may already own the requested
@@ -148,6 +154,28 @@ To isolate recognition on an existing short WAV file:
 This diagnostic prints raw recognition output without applying the app's saved
 dictionary/replacements or inserting text. Supply a WAV of no more than 30 seconds;
 the tray app's long-recording segmentation is not applied by this command.
+
+## Pasting, Enter, and AI clean-up
+
+| Symptom | Action |
+| --- | --- |
+| "Windows denied clipboard access" | A policy or restricted session blocks the clipboard. Use **Type it** under Settings → Output. |
+| Pasted text missing in one app | Some apps read the clipboard slowly. Use **Type it** for that app, or report the app name. |
+| Enter was pressed when you did not want it | Set **After inserting** to Off. It is never pressed after a failed insertion. |
+| History notes "AI skipped: AI service unreachable" | Start Ollama (or your server), check the address in Settings → AI, and use **Find models**. |
+| History notes "AI service answered 404" | The model name is wrong for that server; pick one with **Find models**. |
+| AI is slow the first time | A local model loads into memory on first use; raise **Give up after** if needed. |
+| "rewrite skipped" in history | Run the command yourself with some text on standard input to see its error. |
+
+## Models, history, and command line
+
+| Symptom | Action |
+| --- | --- |
+| A model says "not downloaded" | Settings → Models → Download, then wait for **Installed**. |
+| "checksum mismatch" | The file is damaged or changed: Remove the model and download it again. |
+| Re-transcribe is greyed out | The entry has no recording (saved from an earlier session) or another job is running. |
+| `--toggle` does nothing | Start the app first, or run `--toggle` once to start it; commands only reach your own user's copy. |
+| Speakers stay muted | Quit and restart the app, or unmute in Windows; the app only unmutes what it muted itself. |
 
 ## Report a problem
 

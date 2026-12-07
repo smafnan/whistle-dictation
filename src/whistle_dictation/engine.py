@@ -13,47 +13,67 @@ import numpy as np
 
 from .audio import MAX_CAPTURE_SAMPLES, CapturedAudio, is_silent, split_audio, to_16khz
 from .config import Settings
-from .runtime import configure_environment, verify_runtime
 from .text import format_transcript
 
 MAX_AUDIO_BYTES = MAX_CAPTURE_SAMPLES * np.dtype(np.float32).itemsize
 
 
-def transcribe_recording(model, captured: CapturedAudio, settings: Settings,
-                         progress: Callable[[int, int], None] | None = None) -> dict:
-    started = time.perf_counter()
-    samples = to_16khz(captured)
+def recognize_detailed(model, samples: np.ndarray, settings: Settings,
+                       progress: Callable[[int, int], None] | None = None) -> dict:
+    """Raw recognizer text for 16 kHz audio, its chunk count, and the first language the
+    recognizer reported (None when it reports none), before any correction or formatting."""
     if is_silent(samples):
-        return {"text": "", "seconds": time.perf_counter() - started, "chunks": 0}
+        return {"text": "", "chunks": 0, "language": None}
     chunks = split_audio(samples)
     texts = []
+    language = None
     for index, chunk in enumerate(chunks, 1):
         if not is_silent(chunk):
-            result = model.transcribe(chunk, language=settings.language, keywords=settings.keywords)
+            options = {"language": settings.language, "keywords": settings.keywords}
+            if settings.translate_to_english and getattr(model, "supports_translation", False):
+                options["task"] = "translate"
+                # The language names the *spoken* language. "English" (the default) would
+                # tell Whisper the speech is already English, so detect it instead.
+                if settings.language == "en":
+                    options["language"] = None
+            result = model.transcribe(chunk, **options)
             if not isinstance(result, dict) or not isinstance(result.get("text"), str):
                 raise RuntimeError("Speech recognizer returned an invalid transcript.")
             texts.append(result["text"].strip())
+            if language is None and isinstance(result.get("language"), str):
+                language = result["language"]
         if progress:
             progress(index, len(chunks))
-    return {"text": format_transcript(" ".join(texts), settings),
-            "seconds": time.perf_counter() - started, "chunks": len(chunks)}
+    return {"text": " ".join(text for text in texts if text), "chunks": len(chunks), "language": language}
+
+
+def recognize_samples(model, samples: np.ndarray, settings: Settings,
+                      progress: Callable[[int, int], None] | None = None) -> tuple[str, int]:
+    """Raw recognizer text for 16 kHz audio, before any correction or formatting."""
+    result = recognize_detailed(model, samples, settings, progress)
+    return result["text"], result["chunks"]
+
+
+def transcribe_recording(model, captured: CapturedAudio, settings: Settings,
+                         progress: Callable[[int, int], None] | None = None) -> dict:
+    started = time.perf_counter()
+    result = recognize_detailed(model, to_16khz(captured), settings, progress)
+    raw = result["text"]
+    return {"text": format_transcript(raw, settings, result["language"]) if raw else "",
+            "raw_text": raw, "language": result["language"],
+            "seconds": time.perf_counter() - started, "chunks": result["chunks"]}
+
+
+def load_recognizer(directory: Path, recognizer: str):
+    """Load the selected offline recognizer; call only in the worker or a diagnostic."""
+    from . import models
+
+    return models.load(directory, recognizer)
 
 
 def worker_main(root: str, requests, responses, recognizer: str = "whistle") -> None:
     try:
-        directory = Path(root)
-        if recognizer == "turbo":
-            from .whisper import load_turbo_model
-
-            model = load_turbo_model(directory)
-        elif recognizer == "whistle":
-            configure_environment(directory)
-            verify_runtime(directory)
-            import needle
-
-            model = needle.Whistle(weights=str(directory / "models" / "whistle.cact"))
-        else:
-            raise RuntimeError("Unknown speech model selection.")
+        model = load_recognizer(Path(root), recognizer)
         responses.put({"kind": "ready"})
     except Exception as exc:
         responses.put({"kind": "error", "request_id": None, "message": str(exc)})

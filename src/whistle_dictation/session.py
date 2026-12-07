@@ -14,6 +14,7 @@ class State(str, Enum):
     PROCESSING = "processing"
     ERROR = "error"
     CLOSED = "closed"
+    SLEEPING = "sleeping"  # model unloaded after idle time; reloads when dictation starts
 
 
 @dataclass
@@ -23,11 +24,18 @@ class Session:
     target: Any = None
 
     def ready(self) -> None:
-        if self.state in (State.LOADING, State.ERROR):
+        if self.state in (State.LOADING, State.ERROR, State.SLEEPING):
             self.state = State.READY
 
-    def start(self, target: Any = None) -> str:
-        if self.state != State.READY:
+    def sleep(self) -> None:
+        if self.state == State.READY:
+            self.state = State.SLEEPING
+
+    def start(self, target: Any = None, *, early: bool = False) -> str:
+        """Begin recording. ``early`` also allows it while the model loads or sleeps;
+        the caller then queues the audio until the engine reports ready."""
+        allowed = (State.READY, State.LOADING, State.SLEEPING) if early else (State.READY,)
+        if self.state not in allowed:
             raise RuntimeError("Dictation is not ready.")
         self.request_id = uuid4().hex
         self.target = target

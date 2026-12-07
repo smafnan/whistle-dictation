@@ -15,6 +15,10 @@ try {
         throw 'Whisper Turbo files are missing. Run Setup.ps1 to download the pinned model.'
     }
     Copy-Item -LiteralPath (Join-Path $projectRoot 'models\whisper-large-v3-turbo') -Destination $destination -Recurse -Force
+    if (-not (Test-Path -LiteralPath (Join-Path $projectRoot 'models\parakeet-tdt-0.6b-v3\encoder-model.int8.onnx'))) {
+        throw 'Parakeet files are missing. Run Setup.ps1 to download the pinned model.'
+    }
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'models\parakeet-tdt-0.6b-v3') -Destination $destination -Recurse -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'docs\PORTABLE.md') -Destination 'dist\WhistleDictation\README.md' -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination 'dist\WhistleDictation' -Recurse -Force
     Copy-Item -LiteralPath (Join-Path $projectRoot 'THIRD_PARTY.md') -Destination 'dist\WhistleDictation\THIRD_PARTY.md' -Force

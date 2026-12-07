@@ -43,6 +43,8 @@ def main():
     shutil.copyfile(root / "THIRD_PARTY.md", destination / "THIRD_PARTY.md")
     shutil.copyfile(root / "models" / "WHISPER-MIT-LICENSE.txt",
                     destination / "Whisper-Turbo-MIT.txt")
+    shutil.copyfile(root / "models" / "PARAKEET-NOTICE.txt",
+                    destination / "Parakeet-CC-BY-4.0-NOTICE.txt")
 
 
 if __name__ == "__main__":

@@ -251,3 +251,48 @@ def test_resample_shape_dtype_and_tone_frequency():
     peak_hz = np.argmax(np.abs(np.fft.rfft(output)))
     assert peak_hz == 440
     assert is_silent(output) is False
+
+
+def test_standby_keeps_preroll_and_reuses_one_open_stream(microphone):
+    recorder = MicrophoneRecorder(max_seconds=10, preroll_seconds=0.3)
+    recorder.open_standby()
+    stream = microphone[-1]
+    assert recorder.standby and stream.started
+    for value in (0.1, 0.2, 0.3, 0.4):
+        stream.feed(np.full(200, value))  # 0.8 s of idle audio at 1 kHz
+    recorder.start()
+    stream.feed(np.full(100, 0.9))
+    first = recorder.stop()
+    # At least 0.3 s of pre-roll (whole callback blocks), newest audio last.
+    assert 300 <= len(first.samples) - 100 <= 500
+    assert np.allclose(first.samples[-100:], 0.9) and np.isclose(first.samples[-101], 0.4)
+    assert not stream.closed and len(microphone) == 1
+    recorder.start()
+    stream.feed(np.full(50, 0.5))
+    assert len(recorder.stop().samples) == 50  # nothing idle in between, so no pre-roll
+    recorder.start()
+    stream.feed(np.full(50, 0.5))
+    recorder.discard()
+    assert recorder.standby and not stream.closed
+    recorder.close()
+    assert stream.closed and not recorder.standby
+
+
+def test_standby_without_preroll_keeps_no_idle_audio(microphone):
+    recorder = MicrophoneRecorder(max_seconds=10)
+    recorder.open_standby()
+    microphone[-1].feed(np.full(500, 0.3))
+    recorder.start()
+    microphone[-1].feed(np.full(10, 0.3))
+    assert len(recorder.stop().samples) == 10
+
+
+def test_inactive_standby_stream_is_reopened_on_start(microphone):
+    recorder = MicrophoneRecorder(max_seconds=10, preroll_seconds=0.3)
+    recorder.open_standby()
+    stale = microphone[-1]
+    stale.active = False  # for example the device was unplugged
+    recorder.start()
+    assert stale.closed and len(microphone) == 2 and microphone[-1].started
+    microphone[-1].feed(np.full(20, 0.2))
+    assert len(recorder.stop().samples) == 20

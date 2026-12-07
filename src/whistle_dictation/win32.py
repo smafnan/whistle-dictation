@@ -2,7 +2,8 @@
 
 Importing this module does not load Windows DLLs. The pure hotkey and Unicode
 helpers can therefore be tested on any platform. Text delivery deliberately
-does not activate a window, synthesize shortcuts, or touch the clipboard.
+does not activate a window, synthesize shortcuts, or touch the clipboard; the
+optional paste and Enter features live in clipboard.py and reuse these checks.
 """
 
 from __future__ import annotations
@@ -160,8 +161,12 @@ _MODIFIER_NAMES = {
 }
 
 
-def parse_hotkey(spec: str = "Ctrl+Alt+Space") -> Hotkey:
-    """Parse a global shortcut; avoid system-reserved Windows/F12 shortcuts."""
+def parse_hotkey(spec: str = "Ctrl+Alt+Space", *, allow_bare: bool = False) -> Hotkey:
+    """Parse a global shortcut; avoid system-reserved Windows/F12 shortcuts.
+
+    allow_bare permits a key without Ctrl/Alt; the app uses it only for Escape,
+    registered temporarily while a dictation can be cancelled.
+    """
     if not isinstance(spec, str) or not spec.strip():
         raise NativeError("Enter a hotkey such as Ctrl+Alt+Space.")
     pieces = [part.strip().lower() for part in spec.split("+")]
@@ -181,7 +186,7 @@ def parse_hotkey(spec: str = "Ctrl+Alt+Space") -> Hotkey:
             keys.append(piece)
     if len(keys) != 1:
         raise NativeError("The hotkey must contain exactly one non-modifier key.")
-    if not modifiers & (MOD_CONTROL | MOD_ALT):
+    if not allow_bare and not modifiers & (MOD_CONTROL | MOD_ALT):
         raise NativeError("The hotkey must include Ctrl or Alt.")
     key = keys[0]
     if key == "f12":
@@ -275,6 +280,9 @@ class _Win32API:
 
     def modifiers_down(self) -> bool:
         return any(self.user32.GetAsyncKeyState(key) & 0x8000 for key in _MODIFIER_KEYS)
+
+    def key_down(self, vkey: int) -> bool:
+        return bool(self.user32.GetAsyncKeyState(vkey) & 0x8000)
 
     def send_inputs(self, inputs: ctypes.Array[INPUT]) -> int:
         ctypes.set_last_error(0)
@@ -446,16 +454,26 @@ class GlobalHotkey:
     """Register a shortcut on a dedicated native message-loop thread.
 
     on_trigger executes on that thread; Qt callers should emit a queued signal.
-    Registration errors are raised synchronously by start(), within three seconds.
+    RegisterHotKey reports only the key press, so when on_release is given the
+    thread polls the shortcut's main key after each press and calls
+    on_release(held_seconds) once it is let go. Registration errors are raised
+    synchronously by start(), within three seconds.
     """
 
-    _IDENTIFIER = 1
+    RELEASE_POLL_SECONDS = 0.01
 
-    def __init__(self, spec: str, on_trigger: Callable[[], None]) -> None:
-        self.hotkey = parse_hotkey(spec)
+    def __init__(self, spec: str, on_trigger: Callable[[], None],
+                 on_release: Callable[[float], None] | None = None, *,
+                 identifier: int = 1, allow_bare: bool = False) -> None:
+        self.hotkey = parse_hotkey(spec, allow_bare=allow_bare)
+        # Each listener registers on its own thread; distinct ids keep them apart.
+        self._identifier = identifier
         if not callable(on_trigger):
             raise TypeError("on_trigger must be callable")
+        if on_release is not None and not callable(on_release):
+            raise TypeError("on_release must be callable")
         self.on_trigger = on_trigger
+        self.on_release = on_release
         self._thread: threading.Thread | None = None
         self._thread_id = 0
         self._ready = threading.Event()
@@ -496,28 +514,49 @@ class GlobalHotkey:
         try:
             api = _get_api()
             self._thread_id = api.prepare_queue()
-            api.register_hotkey(self._IDENTIFIER, self.hotkey)
+            api.register_hotkey(self._identifier, self.hotkey)
             registered = True
             self._ready.set()
             while not self._stop.is_set():
                 result, message, parameter = api.get_message()
                 if result == 0:
                     break
-                if message == WM_HOTKEY and parameter == self._IDENTIFIER and not self._stop.is_set():
+                if message == WM_HOTKEY and parameter == self._identifier and not self._stop.is_set():
+                    pressed_at = time.monotonic()
                     try:
                         self.on_trigger()
                     except Exception:
                         _LOG.exception("Global hotkey callback failed")
+                    if self.on_release is not None:
+                        self._wait_for_release(api, pressed_at)
         except Exception as error:
             self._error = error
             _LOG.error("Global hotkey listener failed: %s", error)
         finally:
             try:
                 if registered and api is not None:
-                    api.unregister_hotkey(self._IDENTIFIER)
+                    api.unregister_hotkey(self._identifier)
             finally:
                 self._thread_id = 0
                 self._ready.set()
+
+    def _held_keys(self) -> tuple[int, ...]:
+        modifiers = ((MOD_CONTROL, 0x11), (MOD_ALT, 0x12), (MOD_SHIFT, 0x10))
+        return (self.hotkey.vkey, *(vkey for flag, vkey in modifiers if self.hotkey.modifiers & flag))
+
+    def _wait_for_release(self, api: _Win32API, pressed_at: float) -> None:
+        # Letting go of any key in the chord ends the hold, whichever is released first.
+        # MOD_NOREPEAT means a held key sends no further WM_HOTKEY, so nothing is lost
+        # while this loop runs. It ends promptly on stop() so shutdown stays bounded.
+        keys = self._held_keys()
+        while not self._stop.is_set() and all(api.key_down(key) for key in keys):
+            time.sleep(self.RELEASE_POLL_SECONDS)
+        if self._stop.is_set():
+            return
+        try:
+            self.on_release(time.monotonic() - pressed_at)
+        except Exception:
+            _LOG.exception("Global hotkey release callback failed")
 
     def _request_stop(self) -> None:
         self._stop.set()

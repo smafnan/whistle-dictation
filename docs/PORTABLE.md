@@ -4,19 +4,24 @@ Keep this entire folder together. Double-click **WhistleDictation.exe**; no sepa
 Python installation is required. Wait for the status to say **Ready**.
 
 1. Open a textbox in Notepad or another application and leave it focused.
-2. Press **Ctrl+Alt+Shift+Space** to start recording.
-3. Speak, then press the shortcut again to stop.
+2. Hold **Ctrl+Alt+Shift+Space** to start recording.
+3. Speak while holding it, then let go to stop. A quick tap instead keeps recording
+   until you press the shortcut again.
 4. Wait for the completed text to appear. Do not change fields while it processes.
 
-The passive recording indicator leaves keyboard focus in your application.
-Recognition runs locally. Automatic insertion leaves your clipboard unchanged and
-never presses Enter. Closing the main window keeps the tray app running; use the tray
-menu to quit. The app does not add itself to Windows startup.
+The passive recording indicator leaves keyboard focus in your application and shows
+the microphone level. Press Escape to cancel. Recognition runs locally. By default
+the text is typed, the clipboard is left alone and Enter is never pressed; pasting,
+Enter after inserting, AI clean-up and starting with Windows are opt-in Settings.
+Closing the main window keeps the tray app running; use the tray menu to quit.
 
 Use **Test microphone** to preview speech recognition without entering text in another
-app. **Settings** changes the shortcut, microphone, language, dictionary, replacements,
-and basic cleanup. **Copy transcript** deliberately replaces your clipboard with the
-latest transcript. If a shortcut is already taken, choose another in Settings.
+app, and **Check my voice…** to find the model that recognizes you best. **Settings**
+covers the shortcut, speech model and downloads (Models tab), microphone, language,
+dictionary, text clean-up, insertion, sounds, AI clean-up and advanced options.
+**Copy transcript** deliberately replaces your clipboard with the selected transcript.
+Run `WhistleDictation.exe --toggle`, `--toggle-ai` or `--cancel` to control the running
+app from a launcher. If a shortcut is already taken, choose another in Settings.
 
 Longer recordings are split into clips of at most 28 seconds. Capture is bounded by
 the configured duration and a 96 MB sample budget. Cancellation destroys a processing

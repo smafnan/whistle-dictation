@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import queue
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -27,6 +28,9 @@ class FakeAPI:
         self.unregistered = []
         self.mutex_exists = False
         self.closed = []
+        self.key_held = threading.Event()
+        self.released_keys: set[int] = set()
+        self.polled_keys: list[int] = []
 
     def foreground(self):
         return self.foreground_hwnd
@@ -75,6 +79,10 @@ class FakeAPI:
     def post_quit(self, _thread_id):
         self.messages.put((0, win32.WM_QUIT, 0))
         return True
+
+    def key_down(self, vkey):
+        self.polled_keys.append(vkey)
+        return self.key_held.is_set() and vkey not in self.released_keys
 
     def create_mutex(self, _name):
         return 1234, self.mutex_exists
@@ -206,6 +214,76 @@ class NativeBoundaryTests(unittest.TestCase):
         self.assertEqual(self.api.unregistered, [1])
         self.assertFalse(listener._thread.is_alive())
 
+    def test_release_reports_hold_duration_after_main_key_is_let_go(self):
+        released = queue.Queue()
+        listener = win32.GlobalHotkey("Ctrl+Alt+Space", lambda: None, on_release=released.put)
+        self.addCleanup(listener.stop)
+        listener.start()
+        self.api.key_held.set()
+        self.api.messages.put((1, win32.WM_HOTKEY, 1))
+        time.sleep(0.15)
+        self.assertTrue(released.empty())
+        self.api.key_held.clear()
+        held = released.get(timeout=1)
+        self.assertGreaterEqual(held, 0.1)
+        self.assertEqual(set(self.api.polled_keys), {0x20, 0x11, 0x12})
+
+    def test_letting_go_of_a_modifier_first_also_ends_the_hold(self):
+        released = queue.Queue()
+        listener = win32.GlobalHotkey("Ctrl+Shift+F9", lambda: None, on_release=released.put)
+        self.addCleanup(listener.stop)
+        listener.start()
+        self.api.key_held.set()
+        self.api.messages.put((1, win32.WM_HOTKEY, 1))
+        time.sleep(0.1)
+        self.assertTrue(released.empty())
+        self.api.released_keys.add(0x10)  # Shift up while F9 and Ctrl stay down
+        # The hold is timed from when the listener thread handled the press.
+        self.assertGreaterEqual(released.get(timeout=1), 0.05)
+        self.assertEqual(set(self.api.polled_keys), {0x78, 0x11, 0x10})
+
+    def test_quick_tap_reports_short_release_and_listener_keeps_dispatching(self):
+        pressed, released = threading.Event(), queue.Queue()
+        listener = win32.GlobalHotkey("Ctrl+Alt+Space", pressed.set, on_release=released.put)
+        self.addCleanup(listener.stop)
+        listener.start()
+        self.api.messages.put((1, win32.WM_HOTKEY, 1))
+        self.assertLess(released.get(timeout=1), 0.3)
+        pressed.clear()
+        self.api.messages.put((1, win32.WM_HOTKEY, 1))
+        self.assertTrue(pressed.wait(1))
+
+    def test_stop_while_key_is_held_ends_poll_without_release_callback(self):
+        released = queue.Queue()
+        listener = win32.GlobalHotkey("Ctrl+Alt+Space", lambda: None, on_release=released.put)
+        listener.start()
+        self.api.key_held.set()
+        self.api.messages.put((1, win32.WM_HOTKEY, 1))
+        time.sleep(0.05)
+        listener.stop()
+        self.assertFalse(listener._thread.is_alive())
+        self.assertTrue(released.empty())
+        self.assertEqual(self.api.unregistered, [1])
+
+    def test_without_release_callback_the_key_is_never_polled(self):
+        triggered = threading.Event()
+        listener = win32.GlobalHotkey("Ctrl+Alt+Space", triggered.set)
+        self.addCleanup(listener.stop)
+        listener.start()
+        self.api.messages.put((1, win32.WM_HOTKEY, 1))
+        self.assertTrue(triggered.wait(1))
+        listener.stop()
+        self.assertEqual(self.api.polled_keys, [])
+
+    def test_listener_registers_with_its_own_identifier(self):
+        listener = win32.GlobalHotkey("Escape", lambda: None, identifier=2, allow_bare=True)
+        self.addCleanup(listener.stop)
+        listener.start()
+        listener.stop()
+        self.assertEqual(self.api.registered[-1][0], 2)
+        self.assertEqual(self.api.unregistered, [2])
+        self.assertEqual(self.api.registered[-1][1].modifiers, 0)
+
     def test_second_instance_closes_its_handle_and_fails(self):
         self.api.mutex_exists = True
         with self.assertRaisesRegex(win32.NativeError, "already running"):
@@ -223,6 +301,11 @@ class NativeBoundaryTests(unittest.TestCase):
 
 
 class PureNativeHelperTests(unittest.TestCase):
+    def test_bare_keys_need_explicit_permission(self):
+        with self.assertRaisesRegex(win32.NativeError, "Ctrl or Alt"):
+            win32.parse_hotkey("Escape")
+        self.assertEqual(win32.parse_hotkey("Escape", allow_bare=True).vkey, 0x1B)
+
     def test_hotkey_canonicalization_and_virtual_key(self):
         parsed = win32.parse_hotkey(" shift + CONTROL + alt + space ")
         self.assertEqual(parsed.canonical, "Ctrl+Alt+Shift+Space")

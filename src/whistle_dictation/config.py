@@ -3,11 +3,24 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from .models import CATALOG
+
 LANGUAGES = {"en", "de", "fr", "es", "it", "nl", "pl"}
-RECOGNIZERS = {"turbo", "whistle"}
+RECOGNIZERS = set(CATALOG)
+# hold_or_toggle: a press held for HOLD_THRESHOLD_SECONDS or longer stops on release;
+# a shorter tap keeps recording until the next press.
+SHORTCUT_MODES = {"hold_or_toggle", "toggle", "push_to_talk"}
+HOLD_THRESHOLD_SECONDS = 0.3
+SOUND_THEMES = {"chime", "pop", "soft", "custom"}
+OVERLAY_POSITIONS = {"bottom", "top", "off"}
+INSERT_METHODS = {"type", "paste"}
+AUTO_SUBMIT = {"off", "enter", "ctrl_enter"}
+AI_MODES = {"off", "shortcut", "always"}
+UNLOAD_MINUTES = {0, 2, 5, 10, 15, 60}
 
 
 class ConfigError(ValueError):
@@ -17,13 +30,38 @@ class ConfigError(ValueError):
 @dataclass(frozen=True)
 class Settings:
     hotkey: str = "Ctrl+Alt+Shift+Space"
+    shortcut_mode: str = "hold_or_toggle"
     language: str | None = "en"
     recognizer: str = "turbo"
+    translate_to_english: bool = False
     microphone: int | None = None
     max_record_seconds: int = 300
     cleanup: bool = True
     terminal_punctuation: bool = False
     trailing_space: bool = True
+    fuzzy_vocabulary: bool = True
+    remove_fillers: bool = True
+    audio_feedback: bool = False
+    sound_theme: str = "chime"
+    sound_volume: int = 60
+    overlay: str = "bottom"
+    cancel_with_escape: bool = True
+    custom_filler_words: list[str] = field(default_factory=list)
+    history_size: int = 5
+    keep_history: bool = False
+    insert_method: str = "type"
+    auto_submit: str = "off"
+    ai_cleanup: str = "off"
+    ai_hotkey: str = "Ctrl+Alt+Shift+Enter"
+    ai_base_url: str = "http://localhost:11434/v1"
+    ai_model: str = ""
+    ai_api_key_env: str = ""
+    ai_prompt: str = ""
+    ai_timeout_seconds: int = 30
+    rewrite_command: str = ""
+    unload_after_minutes: int = 0
+    mute_while_recording: bool = False
+    keep_microphone_open: bool = False
     keywords: list[str] = field(default_factory=list)
     replacements: dict[str, str] = field(default_factory=dict)
     inference_timeout_seconds: int = 300
@@ -35,19 +73,65 @@ class Settings:
             parse_hotkey(self.hotkey)
         except (NativeError, ValueError, TypeError) as exc:
             raise ConfigError(str(exc)) from exc
+        if self.shortcut_mode not in SHORTCUT_MODES:
+            raise ConfigError("Choose hold-or-toggle, toggle or push-to-talk shortcut behaviour.")
         if self.language is not None and self.language not in LANGUAGES:
             raise ConfigError("Choose a supported language or automatic detection.")
         if self.recognizer not in RECOGNIZERS:
-            raise ConfigError("Choose Whisper Turbo or Whistle as the speech model.")
+            raise ConfigError("Choose one of the listed speech models.")
         if self.microphone is not None and (type(self.microphone) is not int or self.microphone < 0):
             raise ConfigError("Microphone must be an input device index or null.")
         if type(self.max_record_seconds) is not int or not 10 <= self.max_record_seconds <= 900:
             raise ConfigError("Maximum recording time must be 10–900 seconds.")
         if type(self.inference_timeout_seconds) is not int or not 15 <= self.inference_timeout_seconds <= 600:
             raise ConfigError("Inference timeout must be 15–600 seconds.")
-        for name in ("cleanup", "terminal_punctuation", "trailing_space"):
+        for name in ("cleanup", "terminal_punctuation", "trailing_space", "fuzzy_vocabulary",
+                     "remove_fillers", "audio_feedback", "cancel_with_escape", "translate_to_english",
+                     "keep_history", "mute_while_recording", "keep_microphone_open"):
             if type(getattr(self, name)) is not bool:
                 raise ConfigError(f"{name} must be true or false.")
+        if self.sound_theme not in SOUND_THEMES:
+            raise ConfigError("Choose the chime, pop, soft or custom sound theme.")
+        if type(self.sound_volume) is not int or not 0 <= self.sound_volume <= 100:
+            raise ConfigError("Sound volume must be 0–100.")
+        if self.insert_method not in INSERT_METHODS:
+            raise ConfigError("Choose typing or pasting to insert text.")
+        if self.auto_submit not in AUTO_SUBMIT:
+            raise ConfigError("Auto-submit must be off, Enter or Ctrl+Enter.")
+        if self.ai_cleanup not in AI_MODES:
+            raise ConfigError("AI clean-up must be off, on a shortcut, or always.")
+        try:
+            ai_hotkey = parse_hotkey(self.ai_hotkey)
+        except (NativeError, ValueError, TypeError) as exc:
+            raise ConfigError(f"AI shortcut: {exc}") from exc
+        if self.ai_cleanup == "shortcut" and ai_hotkey.canonical == parse_hotkey(self.hotkey).canonical:
+            raise ConfigError("The AI shortcut must differ from the dictation shortcut.")
+        if (not isinstance(self.ai_base_url, str) or len(self.ai_base_url) > 300
+                or not re.match(r"^https?://[^\s/]+", self.ai_base_url)):
+            raise ConfigError("The AI address must start with http:// or https://.")
+        for name, limit in (("ai_model", 200), ("ai_prompt", 4000), ("rewrite_command", 1000)):
+            value = getattr(self, name)
+            if not isinstance(value, str) or len(value) > limit or (
+                    name != "ai_prompt" and any(ord(c) < 32 for c in value)):
+                raise ConfigError(f"{name} must be text of at most {limit} characters.")
+        if self.ai_cleanup != "off" and not self.ai_model.strip():
+            raise ConfigError("Choose an AI model before turning AI clean-up on.")
+        if not isinstance(self.ai_api_key_env, str) or (
+                self.ai_api_key_env and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,99}", self.ai_api_key_env)):
+            raise ConfigError("Enter the name of an environment variable, not the key itself.")
+        if type(self.ai_timeout_seconds) is not int or not 5 <= self.ai_timeout_seconds <= 120:
+            raise ConfigError("AI timeout must be 5–120 seconds.")
+        if type(self.unload_after_minutes) is not int or self.unload_after_minutes not in UNLOAD_MINUTES:
+            raise ConfigError("Unload the model after 0 (never), 2, 5, 10, 15 or 60 idle minutes.")
+        if type(self.history_size) is not int or not 0 <= self.history_size <= 50:
+            raise ConfigError("History must keep 0–50 dictations.")
+        if self.overlay not in OVERLAY_POSITIONS:
+            raise ConfigError("Choose a bottom, top or hidden recording overlay.")
+        if not isinstance(self.custom_filler_words, list) or len(self.custom_filler_words) > 64:
+            raise ConfigError("Use at most 64 custom filler words.")
+        if any(not isinstance(word, str) or not word.strip() or len(word) > 40
+               or any(ord(char) < 32 for char in word) for word in self.custom_filler_words):
+            raise ConfigError("Custom filler words must be single lines of up to 40 characters.")
         if not isinstance(self.keywords, list) or len(self.keywords) > 128:
             raise ConfigError("Use at most 128 dictionary phrases.")
         if any(not isinstance(word, str) or not word.strip() or len(word) > 120 or

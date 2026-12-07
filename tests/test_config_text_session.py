@@ -162,3 +162,83 @@ def test_state_machine_rejects_invalid_transitions_and_stays_closed():
     session.reset()
     assert session.state == State.CLOSED
     assert session.request_id is None and session.target is None
+
+
+@pytest.mark.parametrize("changes", [
+    {"shortcut_mode": "double_tap"},
+    {"recognizer": "remote"},
+    {"fuzzy_vocabulary": 1},
+    {"remove_fillers": None},
+    {"audio_feedback": "yes"},
+])
+def test_new_settings_are_validated(changes):
+    with pytest.raises(ConfigError):
+        replace(Settings(), **changes).validate()
+
+
+def test_handy_style_defaults_and_parakeet_choice_round_trip(tmp_path):
+    defaults = Settings()
+    assert (defaults.shortcut_mode, defaults.fuzzy_vocabulary, defaults.remove_fillers,
+            defaults.audio_feedback, defaults.recognizer) == ("hold_or_toggle", True, True, False, "turbo")
+    path = tmp_path / "settings.json"
+    settings = Settings(recognizer="parakeet", shortcut_mode="push_to_talk", audio_feedback=True)
+    save_settings(path, settings)
+    assert load_settings(path) == settings
+
+
+def test_older_settings_files_load_with_new_defaults(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"hotkey": "Ctrl+Alt+Space", "recognizer": "whistle"}), encoding="utf-8")
+    loaded = load_settings(path)
+    assert loaded.recognizer == "whistle" and loaded.shortcut_mode == "hold_or_toggle"
+
+
+def test_correction_runs_before_replacements_and_formatting():
+    settings = Settings(keywords=["ChargeBee"], replacements={"ChargeBee": "Chargebee Inc."},
+                        terminal_punctuation=True)
+    assert format_transcript("um we use charge bee", settings) == "We use Chargebee Inc."
+
+
+def test_correction_steps_can_be_switched_off():
+    settings = Settings(keywords=["ChargeBee"], fuzzy_vocabulary=False, remove_fillers=False)
+    assert format_transcript("um we use charge bee", settings) == "Um we use charge bee"
+
+
+def test_cleanup_separates_currency_from_previous_word():
+    assert format_transcript("the total is$420 and €5", Settings()) == "The total is $420 and €5"
+    assert format_transcript("costs US$420 or für€5", Settings()) == "Costs US$420 or für €5"
+    assert format_transcript("the total is$420", Settings(cleanup=False)) == "the total is$420"
+
+
+@pytest.mark.parametrize("changes", [
+    {"sound_theme": "loud"}, {"sound_volume": 101}, {"sound_volume": 5.5}, {"overlay": "left"},
+    {"cancel_with_escape": "yes"}, {"custom_filler_words": ["line\nbreak"]},
+    {"custom_filler_words": ["x" * 41]}, {"custom_filler_words": ["ok"] * 65},
+])
+def test_phase_one_settings_are_validated(changes):
+    with pytest.raises(ConfigError):
+        replace(Settings(), **changes).validate()
+
+
+def test_detected_language_beats_the_setting_for_filler_removal():
+    assert format_transcript("äh wir gehen", Settings(language="en"), language="de") == "Wir gehen"
+    assert format_transcript("äh wir gehen", Settings(language="en")) == "Äh wir gehen"
+
+
+@pytest.mark.parametrize("minutes", [1, 3, -5, 2.0, True])
+def test_unload_minutes_must_be_a_listed_choice(minutes):
+    with pytest.raises(ConfigError):
+        replace(Settings(), unload_after_minutes=minutes).validate()
+
+
+def test_sleeping_session_wakes_only_through_early_start_or_ready():
+    session = Session()
+    session.ready()
+    session.sleep()
+    assert session.state == State.SLEEPING
+    with pytest.raises(RuntimeError, match="not ready"):
+        session.start()
+    session.start("field", early=True)
+    assert session.state == State.RECORDING
+    session.sleep()
+    assert session.state == State.RECORDING

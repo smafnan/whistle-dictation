@@ -10,7 +10,6 @@ import time
 from pathlib import Path
 
 from .runtime import app_directory, configure_environment, download_runtime, verify_runtime
-from .whisper import download_turbo, load_turbo_model, verify_turbo
 
 
 def doctor(root: Path) -> int:
@@ -19,25 +18,19 @@ def doctor(root: Path) -> int:
     try:
         report["runtime"] = verify_runtime(root)
         configure_environment(root)
-        import needle
         import numpy as np
         from .audio import input_devices
-
-        started = time.perf_counter()
         from .config import load_settings
+        from .engine import load_recognizer
+
         settings = load_settings(root / "data" / "settings.json")
-        if settings.recognizer == "turbo":
-            verify_turbo(root)
-            model = load_turbo_model(root)
-            report["recognizer"] = "whisper-large-v3-turbo-cpu-int8"
-            report["silence_result"] = model.transcribe(
-                np.zeros(16000, dtype=np.float32), language="en", keywords=[])
-        else:
-            model = needle.Whistle(weights=str(root / "models" / "whistle.cact"))
-            report["recognizer"] = "whistle"
-            report["silence_result"] = model.transcribe(
-                np.zeros(16000, dtype=np.float32), language="en")
+        started = time.perf_counter()
+        model = load_recognizer(root, settings.recognizer)
+        from .models import get
+        report["recognizer"] = get(settings.recognizer).label
         report["load_seconds"] = round(time.perf_counter() - started, 3)
+        report["silence_result"] = model.transcribe(
+            np.zeros(16000, dtype=np.float32), language="en", keywords=[])
         report["microphones"] = input_devices()
         from .win32 import INPUT
         report["input_struct_bytes"] = ctypes.sizeof(INPUT)
@@ -48,57 +41,60 @@ def doctor(root: Path) -> int:
     return 0 if report["ok"] else 1
 
 
+def download(label: str, action) -> int:
+    try:
+        print(json.dumps(action(), indent=2))
+        return 0
+    except Exception as exc:
+        print(f"{label} setup failed: {exc}", file=sys.stderr)
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     multiprocessing.freeze_support()
-    parser = argparse.ArgumentParser(description="Local Windows hotkey dictation with Whisper Turbo or Whistle.")
+    from .models import CATALOG
+    parser = argparse.ArgumentParser(description="Local Windows hotkey dictation with offline speech models.")
     parser.add_argument("--root", type=Path, default=app_directory(), help="Portable app directory")
     parser.add_argument("--download-model", action="store_true", help="Download verified runtime; setup only")
     parser.add_argument("--download-turbo", action="store_true", help="Download the pinned Whisper Turbo model during setup")
+    parser.add_argument("--download-parakeet", action="store_true", help="Download the pinned Parakeet model during setup")
+    parser.add_argument("--download", choices=sorted(CATALOG), help="Download one pinned speech model")
     parser.add_argument("--doctor", action="store_true", help="Check native engine and microphone devices")
     parser.add_argument("--hidden", action="store_true", help="Start in the tray")
     parser.add_argument("--hotkey", help="Override the shortcut for this launch")
     parser.add_argument("--smoke-test", action="store_true", help="Offscreen UI/engine test, never record or insert")
     parser.add_argument("--transcribe", type=Path, help="Transcribe a WAV file to stdout without inserting")
+    control = parser.add_mutually_exclusive_group()
+    control.add_argument("--toggle", action="store_true", help="Start or stop dictation in the running app")
+    control.add_argument("--toggle-ai", action="store_true", help="Like --toggle, with AI clean-up")
+    control.add_argument("--cancel", action="store_true", help="Cancel the current dictation")
     args = parser.parse_args(argv)
+    verb = "toggle" if args.toggle else "toggle-ai" if args.toggle_ai else "cancel" if args.cancel else None
     root = args.root.resolve()
     if args.download_model:
-        try:
-            print(json.dumps(download_runtime(root), indent=2))
-            return 0
-        except Exception as exc:
-            print(f"Setup failed: {exc}", file=sys.stderr)
-            return 1
-    if args.download_turbo:
-        try:
-            print(json.dumps(download_turbo(root), indent=2))
-            return 0
-        except Exception as exc:
-            print(f"Whisper Turbo setup failed: {exc}", file=sys.stderr)
-            return 1
+        return download("Runtime", lambda: download_runtime(root))
+    model_id = args.download or ("turbo" if args.download_turbo else
+                                 "parakeet" if args.download_parakeet else None)
+    if model_id:
+        from . import models
+        return download(models.get(model_id).label, lambda: models.download(root, model_id))
     if args.doctor:
         return doctor(root)
     configure_environment(root)
     if args.transcribe:
         try:
+            import wave
+            import numpy as np
+            from .audio import CapturedAudio
             from .config import load_settings
+            from .engine import load_recognizer, transcribe_recording
             settings = load_settings(root / "data" / "settings.json")
-            if settings.recognizer == "turbo":
-                import wave
-                import numpy as np
-                from .audio import CapturedAudio
-                from .engine import transcribe_recording
-                with wave.open(str(args.transcribe), "rb") as source:
-                    if source.getsampwidth() != 2 or source.getnchannels() != 1:
-                        raise ValueError("Use mono 16-bit PCM WAV for this diagnostic.")
-                    samples = np.frombuffer(source.readframes(source.getnframes()), dtype="<i2")
-                    samples = samples.astype(np.float32) / 32768
-                    result = transcribe_recording(load_turbo_model(root),
-                        CapturedAudio(samples, source.getframerate()), settings)
-            else:
-                verify_runtime(root)
-                import needle
-                result = needle.Whistle(weights=str(root / "models" / "whistle.cact"))\
-                    .transcribe(str(args.transcribe))
+            with wave.open(str(args.transcribe), "rb") as source:
+                if source.getsampwidth() != 2 or source.getnchannels() != 1:
+                    raise ValueError("Use mono 16-bit PCM WAV for this diagnostic.")
+                samples = np.frombuffer(source.readframes(source.getnframes()), dtype="<i2")
+                captured = CapturedAudio(samples.astype(np.float32) / 32768, source.getframerate())
+            result = transcribe_recording(load_recognizer(root, settings.recognizer), captured, settings)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
         except Exception as exc:
@@ -107,6 +103,14 @@ def main(argv: list[str] | None = None) -> int:
     if sys.platform != "win32":
         print("The tray app requires Windows. Pure unit tests can run on other platforms.", file=sys.stderr)
         return 1
+    if verb is not None and not args.smoke_test:
+        # Fast path: a running copy takes the command; no window or model is loaded here.
+        from .control import send_command
+        if send_command(verb):
+            return 0
+        if verb == "cancel":
+            print("Whistle Dictation is not running; there is nothing to cancel.", file=sys.stderr)
+            return 0
     if args.smoke_test:
         import os
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -115,7 +119,8 @@ def main(argv: list[str] | None = None) -> int:
     from .app import TrayApplication, setup_logging
     from .session import State
     from .ui import STYLE
-    from .win32 import SingleInstance
+    from .control import ControlServer, send_command
+    from .win32 import NativeError, SingleInstance
 
     application = QApplication([sys.argv[0]])
     application.setQuitOnLastWindowClosed(False)
@@ -129,10 +134,23 @@ def main(argv: list[str] | None = None) -> int:
             raise RuntimeError("A Windows desktop session with a notification tray is required.")
         instance = SingleInstance("Local\\WhistleDictation.Smoke" if args.smoke_test
                                   else "Local\\WhistleDictation.SingleInstance")
-        instance.__enter__()
+        try:
+            instance.__enter__()
+        except NativeError:
+            # Already running: hand the command (or "show") to that copy instead.
+            instance = None
+            if not args.smoke_test and send_command(verb or "show"):
+                return 0
+            raise
         setup_logging(root)
-        controller = TrayApplication(application, root, hidden=args.hidden or args.smoke_test,
+        controller = TrayApplication(application, root, hidden=args.hidden or args.smoke_test or bool(verb),
             hotkey_override=args.hotkey or ("Ctrl+Alt+Shift+F24" if args.smoke_test else None))
+        if not args.smoke_test:
+            control_server = ControlServer(controller.remote_command)
+            application.aboutToQuit.connect(control_server.close)
+        if verb in ("toggle", "toggle-ai"):
+            # Not running before: start, then begin dictating (the model loads meanwhile).
+            QTimer.singleShot(0, lambda: controller.remote_command(verb))
         if args.smoke_test:
             timer = QTimer()
             timer.setInterval(100)

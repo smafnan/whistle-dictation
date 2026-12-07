@@ -1,0 +1,20 @@
+Parakeet TDT 0.6B v3 and v2 — attribution notice
+
+Models: parakeet-tdt-0.6b-v3 and parakeet-tdt-0.6b-v2
+Creator: NVIDIA
+Sources: https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
+         https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+         https://creativecommons.org/licenses/by/4.0/
+
+Files used by this app: the ONNX exports with INT8 quantization published by
+istupakov at https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx
+(revision 8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce) and
+https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx
+(revision 0bbb45a3365852604aef28b538a8f066f4ccaa85), also under CC BY 4.0.
+That conversion and quantization were made by its publisher; this project uses
+the files unchanged and verifies their SHA256 values before loading them.
+
+No warranties are given. The license may not give all permissions needed for
+an intended use; for example, other rights such as publicity, privacy or moral
+rights may limit how the model may be used.

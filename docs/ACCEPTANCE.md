@@ -132,11 +132,14 @@ that every application handles the packets correctly.
 
 For each ordinary insertion trial, record:
 
-1. Existing clipboard text before and after; it should remain unchanged.
+1. Existing clipboard text before and after; it should remain unchanged (with
+   **Paste it**, it should be restored within a second and the dictation should not
+   appear in Win+V history).
 2. Whether a modifier was held after stopping; delivery should wait briefly or
    report a timeout with transcript retained.
-3. Whether Enter, Tab, paste shortcuts, or form submission occurred; none is
-   emitted by automatic delivery.
+3. Whether Enter, Tab, paste shortcuts, or form submission occurred; with default
+   settings none is emitted. With **After inserting** set, exactly one Enter or
+   Ctrl+Enter follows a complete insertion and none follows a failed one.
 4. Whether the text appears once, with the expected trailing-space preference.
 5. Whether opening the app reveals the same final transcript and status.
 
@@ -144,10 +147,21 @@ For each ordinary insertion trial, record:
 
 | Scenario | Expected acceptance behavior | Status |
 | --- | --- | --- |
-| Launch / second launch | One tray instance; second instance reports already running | Pending desktop check |
+| Launch / second launch | One tray instance; a second plain launch shows the running window | Command-line hand-off verified with `--cancel`; plain launch pending |
+| `--toggle` from a launcher hotkey | Dictation starts in the focused field and stops on the next `--toggle` | Pending desktop check |
+| Escape during recording, transcription and AI clean-up | Dictation cancelled; Escape works normally in other apps afterwards | Registration contracts tested; desktop check pending |
+| Paste method in Notepad, a browser and an Electron app | Text pasted once; clipboard restored; not listed in Win+V history | Fake clipboard verified; live check pending (build environment denies clipboard access) |
+| Copy something during the 0.6 s after a paste | Your new copy is kept | Fake clipboard verified; live check pending |
+| AI clean-up with Ollama stopped | Plain transcript inserted after the timeout, history notes "AI skipped" | Unreachable-server fallback tested; live check pending |
+| Keep the microphone open | First word not clipped; microphone icon shows while the app runs | Fake stream verified; live microphone pending |
+| Mute speakers while recording | Speakers muted during recording and restored after stop, cancel and quit | Core Audio read/write probed; live check pending |
+| Unload after idle, then dictate | Text arrives once the model reloads | Controller contracts tested; live check pending |
 | Reserved or already registered shortcut | Registration error is understandable; settings and preview remain usable | Pending desktop check |
 | Save a conflicting replacement shortcut | Prior shortcut/settings remain usable | Pending desktop check |
 | Close main window | Window hides; tray and shortcut continue working | Pending desktop check |
+| Hold shortcut 3 s in Notepad, release modifiers first and then Space (and the reverse) | Recording stops on the first key released; no stray spaces or characters typed into Notepad | Pending physical keyboard |
+| Tap shortcut, speak, tap again | Recording continues after the tap and stops on the second press | Pending physical keyboard |
+| Sound cues enabled with laptop speakers | Start tone is not transcribed; text matches speech | Pending live microphone |
 | Quit while idle, recording, processing | Microphone/hotkey/worker released; no later insertion | Pending desktop check |
 | Microphone preview | Result stays in app; no external insertion | Pending live microphone |
 | Microphone permission denied / missing device | Clear recoverable error; no text inserted | Pending live device |
@@ -164,7 +178,7 @@ For each ordinary insertion trial, record:
 | Partially accepted input | Error without retry; inspect possible prefix before manual Copy | Fake adapter verified; native behavior pending |
 | Network disabled after setup | Start, record, recognize, insert normally | Pending offline trial |
 | Inspect app log after dictation | No transcript, raw audio, dictionary phrases, or window titles | Pending run review |
-| Restart Windows without launching app | App does not automatically start | No startup integration implemented; desktop check pending |
+| Restart Windows without launching app | Starts in the tray only if **Start with Windows** is on | Registry contract tested with a fake; desktop check pending |
 
 A release for daily use requires the intended applications and devices to pass
 their matrix rows. An unsupported application can still use preview plus
