@@ -7,8 +7,11 @@ touches the network.
 """
 from __future__ import annotations
 
+import multiprocessing
+import multiprocessing.connection
 import os
 import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,7 +29,9 @@ class ModelFile:
 class ModelSpec:
     id: str
     label: str
-    engine: str  # "whisper" (faster-whisper), "onnx" (onnx-asr) or "whistle" (Cactus Needle)
+    # "gguf" (transcribe.cpp on a GPU), "openvino" (Intel GPU), "whisper" (faster-whisper),
+    # "onnx" (onnx-asr) or "whistle"
+    engine: str
     folder: str
     summary: str
     languages: str
@@ -38,6 +43,7 @@ class ModelSpec:
     hints: bool = False  # accepts the language and personal-dictionary hints
     translate: bool = False  # can translate speech to English text
     size_mb: int = 0
+    needs_gpu: bool = False  # an Intel GPU for OpenVINO, any GPU with a Vulkan driver for GGUF models
 
     @property
     def size_bytes(self) -> int:
@@ -45,6 +51,47 @@ class ModelSpec:
 
 
 CATALOG: dict[str, ModelSpec] = {spec.id: spec for spec in (
+    ModelSpec(
+        "cohere", "Cohere Transcribe 2 · GPU", "gguf", "cohere-transcribe-2.0",
+        "Most accurate here: half the German errors of Whisper large-v3-turbo, in about 0.2 to 0.5 s per "
+        "dictation on an Intel Arc GPU.",
+        "14 languages", "Apache-2.0", "handy-computer/cohere-transcribe-2.0-gguf",
+        "c5ee570b152bafdede71a08da15a10526d889209", (
+            ModelFile("cohere-transcribe-2.0-Q8_0.gguf", "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca", 2352361856),
+        ), size_mb=2352, needs_gpu=True),
+    ModelSpec(
+        "cohere_nano", "Cohere Transcribe 2 Nano · GPU", "gguf", "cohere-transcribe-2.0-nano",
+        "Fastest here: about 0.1 to 0.2 s per dictation on an Intel Arc GPU, as accurate as Whisper large-v3-turbo.",
+        "14 languages", "Apache-2.0", "handy-computer/cohere-transcribe-2.0-nano-gguf",
+        "e964315c3683c5c767418452ccce0819f455ac11", (
+            ModelFile("cohere-transcribe-2.0-nano-Q8_0.gguf", "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89", 527797280),
+        ), size_mb=528, needs_gpu=True),
+    ModelSpec(
+        "turbo_gpu", "Whisper large-v3-turbo · Intel GPU", "openvino", "whisper-large-v3-turbo-ov",
+        "About 0.3 s per dictation on an Intel Arc GPU; the surest at telling languages apart in very short "
+        "dictations.",
+        "99 languages", "MIT", "OpenVINO/whisper-large-v3-turbo-int8-ov",
+        "b568445dd5dc8c695bde596f8acbb4694fd6ba64", (
+            ModelFile("added_tokens.json", "3c51f66c4c21f9e126970078f11ae77a78c74aee8df606ee9daba86e467108e0", 34648),
+            ModelFile("config.json", "bfd92c097547ab12cb42abae8008be5a59a91fdc5ab39acce24489eb8a3e8a86", 1192),
+            ModelFile("generation_config.json", "4617fcca458af3b91a103143aaac919c1ab6680b552d7abd10811b7248bd77b4", 3767),
+            ModelFile("merges.txt", "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6", 493869),
+            ModelFile("normalizer.json", "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd", 52666),
+            ModelFile("openvino_config.json", "9da38e88cec069ad54699d627f1c59d36c36a3dfb54b5e1bb5cfdf5832efaf03", 622),
+            ModelFile("openvino_decoder_model.bin", "c064991cbafc4381567d29972b7013dc24026de9c326d03eb1e6e4fc44aa959f", 172534710),
+            ModelFile("openvino_decoder_model.xml", "aeb09fafbf1c0cbf84baf30f46763436005822faf3b365359b8de0aa04f03047", 391642),
+            ModelFile("openvino_detokenizer.bin", "f2b3c47825a1089525ff65c0c8e49271e1dee69a401a04fc827ac2de5b7766e4", 736198),
+            ModelFile("openvino_detokenizer.xml", "6e106a14f14b0771b46b7948a99b1d819ff93b2455b7da8f47761ab9dba9dc56", 9779),
+            ModelFile("openvino_encoder_model.bin", "0590a8f35f96d57801c55990028d917821ac721026e34b7f3f59d7561fc908e6", 645332592),
+            ModelFile("openvino_encoder_model.xml", "60713d4ed3a8ac8ee020e11c4737ec276d14cabc6a082537bddf2c00ba6ce070", 1518660),
+            ModelFile("openvino_tokenizer.bin", "adfa3d9a2920d0f314121270a960ab331ec0f05838544bb8ecaaa422282a6fd4", 1898973),
+            ModelFile("openvino_tokenizer.xml", "cba304e7bad54773b9d2cbccfbc8501117ecf2e3c0f4f5331742a0a3c9feed93", 27091),
+            ModelFile("preprocessor_config.json", "654cf18d3e163b948ceaf9766da56ce0b52de265d58673cf61c9376f126bd499", 357),
+            ModelFile("special_tokens_map.json", "baea4ea09372eb4fca86b4e4346139fd73cb807d5087e9de0948e971739c3e74", 2186),
+            ModelFile("tokenizer.json", "5c1bf30c9e716e1477bedef846b01be0013daecb89e9e3ef7ab89b23c178df1b", 3930645),
+            ModelFile("tokenizer_config.json", "3c75940dfce3a294fca7041a5faff011677f1b68fa85e47511bb8cf6dccaded6", 282873),
+            ModelFile("vocab.json", "6788c80b082e9b0d1393147d3a3e62ba19285ac0c82ace8e5ef00f37ead58971", 835528),
+        ), hints=True, size_mb=828, needs_gpu=True),
     ModelSpec(
         "turbo", "Whisper large-v3-turbo", "whisper", "whisper-large-v3-turbo",
         "Accurate in many languages; about 5 s per dictation on a CPU.",
@@ -188,6 +235,16 @@ def load(root: Path, model_id: str):
         # non-speech such as a sound cue.
         return FilteredRecognizer(needle.Whistle(weights=str(root / "models" / "whistle.cact")))
     directory = verify(root, model_id)
+    if spec.engine == "gguf":
+        from .transcribecpp import GgufRecognizer
+
+        # When the full model does not fit, its smaller sibling is the one to suggest.
+        smaller = get("cohere_nano").label if spec.id == "cohere" else None
+        return GgufRecognizer(directory / spec.files[0].name, smaller=smaller)
+    if spec.engine == "openvino":
+        from .ovwhisper import OpenVinoWhisperRecognizer
+
+        return OpenVinoWhisperRecognizer(directory, root / "data" / "cache" / "openvino")
     if spec.engine == "whisper":
         from .whisper import WhisperRecognizer
 
@@ -195,3 +252,98 @@ def load(root: Path, model_id: str):
     from .parakeet import ParakeetRecognizer
 
     return ParakeetRecognizer(directory, spec.onnx_name)
+
+
+PROBE_SECONDS = 20  # the first use of a graphics driver can take a few seconds
+_GPUS: dict[str, list[tuple[str, int]]] = {}
+# Time spent waiting for probes in this app run: all of them together get PROBE_SECONDS, so a
+# hanging driver cannot hold up the start once per engine.
+_probe_waited = 0.0
+
+
+def _report_gpus(engine: str, sender) -> None:
+    """Child process: send the name and memory (0 when unknown) of each GPU the engine can use."""
+    found: list[tuple[str, int]] = []
+    try:
+        if engine == "gguf":
+            from .transcribecpp import gpu_devices
+
+            found = [(str(device.description), int(device.memory_total or 0)) for device in gpu_devices()]
+        elif engine == "openvino":
+            from .ovwhisper import intel_gpu_name
+
+            name = intel_gpu_name()
+            found = [(name, 0)] if name else []
+    finally:
+        sender.send(found)
+        sender.close()
+
+
+def _probe_gpus(engine: str, seconds: float | None = None) -> list[tuple[str, int]]:
+    """Ask a short-lived process, so the graphics driver (a few hundred MB) never loads into the
+    tray app and a driver fault cannot take it down. Waits at most `seconds` (PROBE_SECONDS)."""
+    seconds = PROBE_SECONDS if seconds is None else seconds
+    context = multiprocessing.get_context("spawn")
+    receiver, sender = context.Pipe(duplex=False)
+    process = context.Process(target=_report_gpus, args=(engine, sender), daemon=True,
+                              name=f"whistle-gpu-probe-{engine}")
+    found, answered = [], False
+    try:
+        process.start()
+        sender.close()
+        # Wait for the answer or for the child to end: a child that dies before it takes its end
+        # of the pipe (a failed start) would otherwise leave the parent waiting for the timeout.
+        multiprocessing.connection.wait([receiver, process.sentinel], seconds)
+        if receiver.poll(0):
+            found, answered = receiver.recv(), True
+    except (EOFError, OSError):
+        found = []
+    finally:
+        receiver.close()
+        if process.pid is not None:
+            process.join(2 if answered else 0)  # one that answered is ending; any other is stopped now
+            if process.is_alive():
+                process.kill()
+                process.join(1)
+    return [(str(name), int(memory)) for name, memory in found]
+
+
+def gpus(engine: str) -> list[tuple[str, int]]:
+    """GPUs an engine ("gguf" or "openvino") can use here, best first; asked once per app run."""
+    global _probe_waited
+    if engine not in _GPUS:
+        left = PROBE_SECONDS - _probe_waited
+        started = time.monotonic()
+        _GPUS[engine] = _probe_gpus(engine, left) if left > 0 else []
+        _probe_waited += time.monotonic() - started
+    return _GPUS[engine]
+
+
+def cpu_models() -> str:
+    """The CPU models to suggest instead of a GPU model, named as the model list shows them."""
+    return f"{get('parakeet').label} or {get('turbo').label}"
+
+
+def usable(model_id: str) -> bool:
+    """False when this computer lacks the GPU the model needs, or (GGUF models) its GPU memory is too small."""
+    spec = get(model_id)
+    if not spec.needs_gpu:
+        return True
+    if spec.engine == "gguf":
+        from .transcribecpp import HEADROOM, fits
+
+        need = int(spec.size_bytes * HEADROOM)
+        return any(fits(memory, need) for _name, memory in gpus("gguf"))
+    return bool(gpus(spec.engine))
+
+
+PREFERENCE = ("cohere", "cohere_nano", "turbo_gpu", "turbo", "parakeet", "whisper_small", "parakeet_en", "whistle")
+
+
+def recommended(root: Path, exclude=()) -> str:
+    """Best installed model for this computer: the most accurate GPU model that can run, then the
+    fastest one, else Turbo on the CPU. `exclude` skips models that already failed to start."""
+    for model_id in PREFERENCE:
+        if model_id not in exclude and installed(root, model_id) and usable(model_id):
+            return model_id
+    return "turbo"

@@ -3,6 +3,222 @@
 Changes to Whistle Dictation are recorded here. Versions follow semantic versioning;
 the 0.x series is an early release while desktop compatibility is evaluated.
 
+## [0.5.0] — Unreleased
+
+One key, two languages, hands-free dictation and a new, animated interface.
+
+### Added
+
+- **One-key dictation.** The default shortcut is now **Right Ctrl** on its own: hold
+  it and speak, let go and the text is written. Any single key from a fixed list
+  (Right Ctrl, Right Shift, Caps Lock, Pause, Scroll Lock, Insert, Menu, the Copilot
+  key, Home, End, Page Up, Page Down, F1 to F24) can be used, chosen by pressing it
+  in **Settings → General → Press a key**. Key combinations still work.
+  A single key is read through a low-level keyboard hook whose callback only queues
+  the event; a modifier key used this way still works in shortcuts such as
+  Right Ctrl+C, which simply cancels the recording.
+- **Hands-free dictation.** Double-tap the key and keep talking: each sentence is
+  written when you pause (0.9 seconds by default) while the microphone keeps
+  listening. Press the key once to finish; hands-free also ends after a minute of
+  silence. Enter is never pressed in this mode, and Escape discards what is not yet
+  written. A single short tap is discarded with a hint.
+- **Several languages with one key.** Tick the languages you dictate in (English,
+  German, French, Spanish, Italian, Dutch, Polish). With more than one, each
+  dictation is written in the language that was spoken: recognition is kept inside
+  the ticked languages and a text check settles what the recognizer leaves open.
+- **Cohere Transcribe 2 and Cohere Transcribe 2 Nano on a GPU** through
+  transcribe.cpp 0.6.0 (MIT), the engine the Handy dictation app uses. Both are Q8_0
+  GGUF conversions of Cohere Labs' speech models (about 2.35 GB and 0.53 GB), pinned
+  and SHA256-checked before loading like every other model, and recognise 14
+  languages, including all seven you can tick here. They run through Vulkan on any
+  GPU with a Vulkan driver; only an Intel Arc 140V has been tried. Setup downloads
+  Nano on a computer with such a GPU; the full model is downloaded from
+  **Settings → Models** (or with `--download cohere`). On first start the app picks
+  the most accurate GPU model that is installed and can run; a model downloaded
+  later is chosen under **Settings → General → Speech model**.
+  Both write punctuated, capitalised text. They take no vocabulary prompt and do not
+  report the language they heard, so, as with Parakeet, dictionary words are
+  applied after recognition by near-miss correction, and with several languages
+  ticked the app decides from the text. They cannot translate. The voice filter runs
+  before decoding: without it, both models write a stock phrase such as
+  "I'm not sure." for pure digital silence when a language is given.
+- **Whisper large-v3-turbo on an Intel GPU** through OpenVINO (INT8, 828 MB, pinned
+  and SHA256-checked like every other model). On first start it is chosen when an
+  Intel GPU and the model are present and neither Cohere model can be used. A style
+  prompt in the user's languages gives punctuated, capitalised text.
+- **New interface, built around a plate of sand.** A pure tone makes sand on a
+  vibrating plate settle into a figure (a Chladni figure); the home page shows that
+  plate. Your voice shakes the grains, a pause lets them settle into a new figure,
+  the pointer pushes them aside and they run back behind it, the figure travels
+  sideways while the text is written, the sand turns to ice in hands-free mode,
+  and it falls when something goes wrong. Deep indigo and gold, Bahnschrift for
+  display type. Dark by default; a light theme and *Match Windows* are in Settings
+  (the plate is dark in every theme).
+- **Motion that answers you.** Buttons carry a light that follows the pointer and
+  give when pressed; the key on screen goes down with your real key; rail entries
+  and numbers grow heavier under the pointer; the page marker slides; numbers count
+  up; pages fade in. All of it is switched off when Windows has *Animation effects*
+  off, and nothing is drawn while the window is hidden. In a maximised window the
+  home page keeps a readable width in the middle.
+- **The overlay pill** has a ribbon of grains that follows the microphone, a wave
+  that runs along it while the text is written, and grains that settle into a tick.
+  It fades and slides into place, and has distinct states: listening, hands-free,
+  writing, inserted, not inserted. With several languages the pill shows which one
+  was written. The pill can sit beside the text cursor in applications that report
+  one.
+- **First-run guide** on the home page: your key, your languages, and a box to try
+  dictation in.
+- **Quick check**: a dialog that tests, for real, that Windows delivers the key,
+  that the microphone hears you, and that typing and pasting reach a text field and
+  the clipboard is put back. Its results can be copied as text for a bug report.
+- **Write the last dictation again** with Alt+Shift+Z (configurable, can be turned
+  off) when text landed nowhere, and an overlay message that says so.
+- More ways to deliver text: paste with Ctrl+Shift+V or Shift+Insert, or copy only.
+- Local statistics (words today and in total, words a minute, minutes saved) kept
+  as numbers only in `data/stats.json`.
+- `--download-gpu`, which setup runs, downloads Cohere Transcribe 2 Nano when the
+  computer has a GPU with a Vulkan driver and the Intel-GPU Whisper model when it
+  has an Intel GPU; an Intel Arc laptop gets both.
+
+### Changed
+
+- Default shortcut: Right Ctrl with "hold to talk, double-tap for hands-free"
+  (previously Ctrl+Alt+Shift+Space with hold-or-tap). Existing settings files keep
+  their shortcut.
+- A dictation started where no text field can be identified is no longer refused:
+  it is recorded, and the text goes to the field that has the keyboard when it is
+  ready. Store apps, whose content lives in a child window of another process, and
+  windows that report no focused control are now valid targets. The checks before
+  inserting (same window, same control, same process) are unchanged.
+- Personal-dictionary matching ignores accents, so entries with umlauts match.
+- History rows show the time, a note and the text; the model is shown under the
+  transcript. Cancel and Retry are only on screen when they apply.
+- OpenVINO's optional telemetry package is installed as a dependency of OpenVINO but
+  is never imported: the import is blocked before OpenVINO loads.
+- First start (no settings file yet) takes the first installed model this computer
+  can run, in this order: Cohere Transcribe 2, Cohere Transcribe 2 Nano, Whisper
+  large-v3-turbo on the Intel GPU, Whisper Turbo on the CPU, Parakeet v3, Whisper
+  small, Parakeet v2, Whistle. A fresh install on an Intel Arc laptop therefore
+  starts with Nano. Existing settings files keep their model.
+- The GPU check runs once per app run in a short-lived separate process, so no
+  graphics driver loads into the tray app and a driver fault cannot take it down;
+  the checks of one run share at most 20 seconds of waiting.
+  For the Cohere models it accepts a separate or built-in GPU with a Vulkan driver,
+  a separate one first, that has room for the model plus 20 % working space; a
+  driver that does not report its memory is trusted. The Intel-GPU Whisper model
+  still needs an Intel GPU. Messages say "GPU" instead of "Intel GPU" where they
+  cover both.
+- If the GPU model picked at first start cannot load (an untested driver, too
+  little graphics memory), the app loads the next model in the order above and says
+  so in the status line; a dictation waiting for the model is kept for the new one,
+  and history names the model that wrote it. Once the new model runs it is saved,
+  so later starts do not try the failed one again. A GPU model the app picked is
+  saved once it has run, so a later failure there (for example while a game holds
+  the graphics memory) shows the error with Retry instead of switching models. Until the model the app picked
+  has run once, the settings file marks it as automatic (`automatic_model`), so
+  quitting during the first load does not turn it into a fixed choice. A model you
+  chose yourself, including choosing the one already loading, or one that has
+  already run, is never swapped. Saving the model this way writes only the model,
+  never a shortcut given for one launch.
+- `--doctor`, which Setup runs, checks the model a first start would pick when
+  there is no settings file yet, and a saved pick of the app's that has not run
+  yet the same way (otherwise the saved model, as before). It tries
+  GPU models in the speech worker first, as the app loads them, so a driver that
+  crashes or hangs cannot stop the check; it moves on the same way and lists the
+  GPU models that failed.
+- A Cohere model with too little graphics memory, while loading or while writing a
+  long dictation, says so and names what to choose instead: Nano for the full
+  model, a CPU model for Nano. When the engine stops a run early (too long, or
+  repeating itself), the text recognised up to that point is kept. Messages that
+  suggest another model name it as the model list shows it and point to
+  **Settings → General → Speech model**.
+- Release packaging checks for the transcribe.cpp native library, its Vulkan
+  backend, the entry point it is found by and its licence, and leaves out models
+  downloaded into the build folder after the build.
+- New dependencies: transcribe-cpp and transcribe-cpp-native 0.6.0 (the Windows
+  wheel is 18.3 MB, built on ggml with Vulkan and CPU backends). The native
+  library's log output is switched off.
+
+### Measured on the development laptop (Intel Arc 140V GPU)
+
+- All engines on the same 40 English and 40 German audiobook clips: read-speech
+  recordings by other speakers, not a promise for any particular voice. The German
+  clips are old literary German, half of them from the same novel. The full tables
+  and what they do not show are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+- The wait through the app's own speech worker, English and German ticked: the text
+  is back (median) 0.08, 0.14 and 0.19 seconds after a 3-second, an 8-second and a
+  7 to 15-second dictation with Cohere Transcribe 2 Nano; 0.19, 0.31 and 0.42
+  seconds with Cohere Transcribe 2; 0.22, 0.28 and 0.36 seconds with Intel-GPU
+  Whisper Turbo; 0.52, 0.92 and 1.14 seconds with Parakeet v3 on the CPU. With each
+  of the three GPU models the language was right for 40 of 40 dictations
+  (20 English, 20 German) at every length; for the Cohere models the app decides it
+  from the text. Typing into the other application comes after this and is not
+  included.
+  The speech worker is ready 2.0 seconds after start with Nano, 6.2 seconds with
+  Cohere Transcribe 2 and 5.0 seconds with Intel-GPU Whisper. The very first run on
+  a computer prepares the GPU programs, which took about 7.5 seconds once; the app
+  does it while loading.
+- Word errors in English (784 words) and German (1,062 words): Cohere Transcribe 2
+  1.7 % and 3.9 % (13 and 41 words), Nano 2.0 % and 7.6 % (16 and 81), Intel-GPU
+  Whisper Turbo 3.1 % and 8.3 % (24 and 88). Cohere Transcribe 2 makes half the
+  German errors of Whisper Turbo and fewer English ones at about the same speed; it
+  made fewer errors on 27 of the 40 German clips, as many on 10 and more on 3.
+  Through the worker Nano answers 1.9 to 2.8 times as fast as Whisper Turbo with
+  the same accuracy: 16 against 24 and 81 against 88 words are within chance.
+- Parakeet v3 on the CPU: 2.6 % English and 16.5 % German errors. The English
+  difference to Intel-GPU Whisper Turbo is 4 words in 784 and means nothing; the
+  German one holds clip by clip on this material. Handy's own Parakeet v3 build, in
+  transcribe.cpp, made 12.9 % German errors, so the gap to Whisper is smaller with
+  Handy's build than with this app's ONNX one.
+- Handy's engine (transcribe.cpp 0.6.0) and its catalog model files were run on
+  this laptop with `scripts/benchmark_transcribe_cpp.py`; the Handy app itself (its
+  recording, voice filter, settings and text insertion) was not. With Handy's pick
+  for English plus German, Cohere Transcribe 2 Nano, Handy's engine made 2.2 %
+  English and 7.7 % German errors in 0.12 and 0.20 seconds per clip (median). This
+  app runs the same model file in the same engine and adds its voice filter and
+  language decision; with the language given it made 2.0 % and 7.6 % in 0.12 and
+  0.23 seconds. The two are level by construction: nothing measured shows this app
+  faster or more accurate than Handy with the same model, and Handy also offers the
+  full Cohere Transcribe 2. Wispr Flow was not run: it transcribes on its servers,
+  needs an account and sends audio away. Its published figures cannot be set
+  against these measurements; the wait measured here with the GPU models (0.08 to
+  0.42 seconds, before typing) is below the 700 milliseconds Flow gives as its
+  target, and this app works offline.
+- Telling English from German with no language given, on clips cut short and
+  decoded directly: at 3 seconds both Cohere models with the app's text decision
+  were right for 39 of 40 clips in each language, Intel-GPU Whisper for 40 of 40; at
+  1.5 seconds the Cohere models were right for 38 of 40 English clips and 30 (Nano)
+  or 34 of 40 German ones, Whisper for 40 and 35. An undecided dictation is written
+  in the first ticked language. Handy's language-detector model, limited to English
+  and German, was right for 31 of 40 German clips at 3 seconds, so the app keeps its
+  text decision.
+- One frame of the animated plate takes about 5 milliseconds to compute and draw
+  on this laptop in the default window at 125 % scaling: about a third of one
+  processor core while you speak with the window open, half of that while it only
+  breathes, nothing when the window is hidden. The sand is drawn at a fixed
+  resolution and scaled up, so the largest plate (maximised window) takes 5 to 9
+  milliseconds depending on the screen's scaling, and the frame rate halves where
+  a frame takes more than 8. With the real frame timer, 95 % of the frames came
+  within 16.7 milliseconds of the one before (the target is 16).
+- The key hook delivered synthetic key presses with a median delay of 0.2 ms, and
+  5.6 ms under heavy CPU load.
+- Four hands-free utterances alternating German and English were transcribed and
+  delivered in order by the real controller and GPU worker with a scripted recorder.
+
+### Not yet checked by hand
+
+Physical key presses, a live microphone, and real typing and pasting into other
+applications could not be exercised from the development session; the Quick check
+exists so that these can be confirmed on the user's desktop. The overlay beside the
+text cursor, Store apps as targets, and the portable build with OpenVINO are
+covered by unit tests only. Cohere Transcribe 2 and Nano have run only on an Intel
+Arc 140V: GPUs from other makers (AMD, NVIDIA), GPUs with little memory, and the
+portable build with transcribe.cpp have not been tried. The first-start fallback
+has only met simulated failures (the engine told that no GPU is there), never a
+GPU or driver that really fails. Their model files were
+fetched with the same pinned revisions and checksums and placed in `models/`; a
+download from scratch through setup has not been run.
+
 ## [0.4.0] — Unreleased
 
 Closes the remaining gaps with the open-source Handy dictation app, reimplemented

@@ -12,6 +12,32 @@ from pathlib import Path
 from .runtime import app_directory, configure_environment, download_runtime, verify_runtime
 
 
+def start_failure(root: Path, model_id: str) -> str | None:
+    """Load a model the way the app does, in the speech worker; None once it is ready, else why not.
+
+    A GPU driver that crashes or hangs while loading takes down only the worker, as in the app."""
+    from .engine import EngineService
+
+    service = EngineService(root)
+    service.recognizer = model_id
+    try:
+        service.start()
+        while True:  # poll() reports a crashed worker and the load deadline as errors
+            for message in service.poll():
+                if message["kind"] == "ready":
+                    return None
+                if message["kind"] == "error":
+                    return message["message"]
+            time.sleep(0.05)
+    except Exception as exc:
+        return str(exc)
+    finally:
+        try:
+            service.close()
+        except Exception:  # the check's answer matters more than the cleanup
+            pass
+
+
 def doctor(root: Path) -> int:
     report = {"python": platform.python_version(), "os": platform.system(),
               "architecture": platform.machine(), "root": str(root), "ok": False}
@@ -23,11 +49,28 @@ def doctor(root: Path) -> int:
         from .config import load_settings
         from .engine import load_recognizer
 
-        settings = load_settings(root / "data" / "settings.json")
+        from . import models
+
+        settings_path = root / "data" / "settings.json"
+        settings = load_settings(settings_path)
+        # Without a settings file the first start uses the best model this computer can run:
+        # check that one, and the fallback the app would use when a GPU model cannot load here.
+        # GPU models are tried in the speech worker first, so a driver fault cannot stop the check.
+        # A saved pick the app made that has not run yet (settings.automatic_model) is checked
+        # the same way.
+        automatic = not settings_path.exists() or settings.automatic_model
+        chosen = settings.recognizer if settings_path.exists() else models.recommended(root)
+        failed: list[str] = []
+        while automatic and models.get(chosen).needs_gpu:
+            reason = start_failure(root, chosen)
+            if reason is None:
+                break
+            report.setdefault("gpu_model_warnings", []).append(f"{models.get(chosen).label}: {reason}")
+            failed.append(chosen)
+            chosen = models.recommended(root, exclude=failed)
         started = time.perf_counter()
-        model = load_recognizer(root, settings.recognizer)
-        from .models import get
-        report["recognizer"] = get(settings.recognizer).label
+        model = load_recognizer(root, chosen)
+        report["recognizer"] = models.get(chosen).label
         report["load_seconds"] = round(time.perf_counter() - started, 3)
         report["silence_result"] = model.transcribe(
             np.zeros(16000, dtype=np.float32), language="en", keywords=[])
@@ -37,7 +80,10 @@ def doctor(root: Path) -> int:
         report["ok"] = report["silence_result"]["text"] == ""
     except Exception as exc:
         report["error"] = str(exc)
-    print(json.dumps(report, indent=2, ensure_ascii=False))
+    try:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    except UnicodeEncodeError:  # output redirected in a code page without "→" or a device name
+        print(json.dumps(report, indent=2))
     return 0 if report["ok"] else 1
 
 
@@ -59,6 +105,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--download-turbo", action="store_true", help="Download the pinned Whisper Turbo model during setup")
     parser.add_argument("--download-parakeet", action="store_true", help="Download the pinned Parakeet model during setup")
     parser.add_argument("--download", choices=sorted(CATALOG), help="Download one pinned speech model")
+    parser.add_argument("--download-gpu", action="store_true",
+                        help="Download the fast GPU speech models this computer can run")
     parser.add_argument("--doctor", action="store_true", help="Check native engine and microphone devices")
     parser.add_argument("--hidden", action="store_true", help="Start in the tray")
     parser.add_argument("--hotkey", help="Override the shortcut for this launch")
@@ -73,6 +121,14 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root.resolve()
     if args.download_model:
         return download("Runtime", lambda: download_runtime(root))
+    if args.download_gpu:
+        from . import models
+        wanted = [model_id for model_id in ("cohere_nano", "turbo_gpu") if models.usable(model_id)]
+        if not wanted:
+            print("No suitable GPU found: the GPU speech models are skipped and the CPU models are used.")
+            return 0
+        return max(download(models.get(model_id).label, lambda model_id=model_id: models.download(root, model_id))
+                   for model_id in wanted)
     model_id = args.download or ("turbo" if args.download_turbo else
                                  "parakeet" if args.download_parakeet else None)
     if model_id:

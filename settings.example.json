@@ -1,7 +1,10 @@
 {
-  "hotkey": "Ctrl+Alt+Shift+Space",
-  "shortcut_mode": "hold_or_toggle",
+  "hotkey": "RightCtrl",
+  "shortcut_mode": "hold_or_double_tap",
   "language": "en",
+  "spoken_languages": [
+    "en"
+  ],
   "recognizer": "turbo",
   "translate_to_english": false,
   "microphone": null,
@@ -15,12 +18,16 @@
   "sound_theme": "chime",
   "sound_volume": 60,
   "overlay": "bottom",
+  "theme": "dark",
+  "onboarded": false,
+  "automatic_model": false,
   "cancel_with_escape": true,
   "custom_filler_words": [],
   "history_size": 5,
   "keep_history": false,
   "insert_method": "type",
   "auto_submit": "off",
+  "paste_last_hotkey": "Alt+Shift+Z",
   "ai_cleanup": "off",
   "ai_hotkey": "Ctrl+Alt+Shift+Enter",
   "ai_base_url": "http://localhost:11434/v1",
@@ -32,7 +39,13 @@
   "unload_after_minutes": 0,
   "mute_while_recording": false,
   "keep_microphone_open": false,
-  "keywords": ["Whistle", "Cactus", "Meetily"],
+  "handsfree_pause_ms": 900,
+  "handsfree_idle_seconds": 60,
+  "keywords": [
+    "Whistle",
+    "Cactus",
+    "Meetily"
+  ],
   "replacements": {},
   "inference_timeout_seconds": 300
 }

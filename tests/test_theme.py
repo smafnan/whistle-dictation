@@ -1,0 +1,210 @@
+"""Design tokens and the small widgets built on them; nothing here opens a device."""
+from __future__ import annotations
+
+import os
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+
+import pytest  # noqa: E402
+from PySide6.QtGui import QColor  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from whistle_dictation import theme, ui  # noqa: E402
+from whistle_dictation.config import Settings  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def application():
+    return QApplication.instance() or QApplication(["whistle-theme-tests"])
+
+
+def _luminance(color: str) -> float:
+    value = QColor(color)
+    parts = [channel / 12.92 if channel <= 0.03928 else ((channel + 0.055) / 1.055) ** 2.4
+             for channel in (value.redF(), value.greenF(), value.blueF())]
+    return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+
+
+def contrast(first: str, second: str) -> float:
+    lighter, darker = sorted((_luminance(first), _luminance(second)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+@pytest.mark.parametrize("palette", [theme.DARK, theme.LIGHT], ids=["dark", "light"])
+def test_every_text_colour_is_readable_on_its_backgrounds(palette):
+    pairs = [(palette.text, palette.window), (palette.text, palette.surface), (palette.text, palette.raised),
+             (palette.text, palette.accent_soft), (palette.muted, palette.window), (palette.muted, palette.surface),
+             (palette.muted, palette.sunken), (palette.faint, palette.window), (palette.faint, palette.surface),
+             (palette.faint, palette.sunken), (palette.accent_text, palette.accent),
+             (palette.accent, palette.accent_soft), (palette.accent, palette.window),
+             (palette.danger, palette.window), (palette.warning, palette.window),
+             (palette.success, palette.window), (palette.success, palette.sunken),
+             (palette.warning, palette.sunken)]
+    weak = [(a, b, round(contrast(a, b), 2)) for a, b in pairs if contrast(a, b) < 4.5]
+    assert weak == []
+
+
+def test_overlay_text_is_readable_on_the_pill():
+    for colour in (theme.DARK.text, theme.DARK.accent, theme.DARK.warning, theme.DARK.success, theme.DARK.danger,
+                   theme.ICE):
+        assert contrast(colour, theme.PILL) >= 4.5
+        assert contrast(colour, "#101742") >= 4.5  # the lighter top of the pill
+    assert contrast(theme.DARK.window, theme.DARK.text) >= 4.5  # the language badge
+
+
+def test_theme_follows_the_setting_and_windows(monkeypatch):
+    assert theme.palette_for("light") is theme.LIGHT and theme.palette_for("dark") is theme.DARK
+    monkeypatch.setattr(theme, "system_theme", lambda: "light")
+    assert theme.palette_for("system") is theme.LIGHT
+    monkeypatch.setattr(theme, "system_theme", lambda: "dark")
+    assert theme.palette_for("system") is theme.DARK
+    assert theme.system_theme() in ("light", "dark")
+    assert Settings().theme == "dark" and theme.palette_for(Settings().theme) is theme.DARK  # the look it is known by
+
+
+def test_style_sheets_use_only_palette_colours():
+    for palette in (theme.DARK, theme.LIGHT):
+        sheet = theme.stylesheet(palette)
+        import re
+        colours = set(re.findall(r"#[0-9A-Fa-f]{6}", sheet))
+        assert colours <= {getattr(palette, name) for name in palette.__dataclass_fields__ if name != "name"}
+
+
+def test_compact_numbers_fit_a_tile():
+    assert [ui.compact_number(value) for value in (0, 412, 9999, 12840, 20000, 999_499, 1_284_031)] == [
+        "0", "412", "9,999", "12.8k", "20k", "999.5k", "1.28M"]
+
+
+def test_key_names_and_advice():
+    assert ui.pretty_key("RightCtrl") == "Right Ctrl" and ui.pretty_key("Ctrl+Alt+D") == "Ctrl+Alt+D"
+    assert ui.pretty_key("F9") == "F9" and ui.pretty_key("CapsLock") == "Caps Lock"
+    assert ui.key_advice("RightAlt")[0] == "warning" and "AltGr" in ui.key_advice("altgr")[1]
+    assert ui.key_advice("RightCtrl") == ("muted", ui.key_advice("rctrl")[1])
+    assert "capitals" in ui.key_advice("CapsLock")[1]
+    assert ui.key_advice("Ctrl+Alt+D")[0] == "muted" and "combination" in ui.key_advice("Ctrl+Alt+D")[1]
+    assert ui.key_advice("A")[0] == "danger" and ui.key_advice("")[0] == "danger"
+    assert "reserved" in ui.key_advice("F9")[1]
+
+
+def test_overlay_refits_when_its_words_change_and_reports_temporary_messages(application):
+    pill = ui.Indicator()
+    try:
+        screen = application.primaryScreen()
+        pill.display("Listening", screen, meter=True, state="listening")
+        narrow = pill.width()
+        pill.set_text("Listening  6s  ·  very quiet, check the microphone")
+        assert pill.width() > narrow and pill.label.text().endswith("microphone")
+        pill.set_language("de")
+        assert pill.chip.text() == "DE" and pill.chip.isVisibleTo(pill)
+        called = []
+        pill.display("Inserted", screen, state="done", hide_after_ms=60_000, after=lambda: called.append(1))
+        assert pill.temporary and pill.meter.mode == "check"
+        pill._expire()
+        assert called == [1] and pill.isVisible()  # the callback decides what happens next
+        pill.display("Inserted", screen, state="done", hide_after_ms=60_000)
+        pill._expire()
+        assert not pill.isVisible() and not pill.temporary
+        pill.display("Inserted", screen, state="done", hide_after_ms=60_000, after=lambda: called.append(2))
+        pill.hide()  # hidden early: the pending callback must not fire later
+        pill._expire()
+        assert called == [1]
+        pill.display("Something", screen, state="not-a-state")
+        assert pill.state == "info"
+    finally:
+        pill.deleteLater()
+
+
+def test_overlay_positions(application):
+    pill = ui.Indicator()
+    try:
+        screen = application.primaryScreen()
+        area = screen.availableGeometry()
+        pill.position = "top"
+        pill.display("Listening", screen, meter=True)
+        assert pill.y() < area.center().y()
+        pill.position = "bottom"
+        pill.display("Listening", screen, meter=True)
+        assert pill.y() > area.center().y()
+        from PySide6.QtCore import QPoint
+        pill.position = "caret"
+        anchor = QPoint(area.left() + 200, area.top() + 120)
+        pill.display("Listening", screen, meter=True, anchor=anchor)
+        assert pill.x() >= anchor.x() and anchor.y() < pill.y() < anchor.y() + 60
+        low = QPoint(area.left() + 200, area.bottom() - 10)
+        pill.display("Listening", screen, meter=True, anchor=low)
+        assert pill.y() + pill.height() < low.y()  # no room below: it moves above the line
+        pill.display("Listening", screen, meter=True)  # caret unknown: bottom of the screen
+        assert pill.y() > area.center().y()
+        pill.position = "off"
+        pill.display("Listening", screen, meter=True)
+        assert not pill.isVisible()
+    finally:
+        pill.deleteLater()
+
+
+def test_main_window_explains_the_key_and_where_text_goes(application):
+    from dataclasses import replace
+
+    window = ui.MainWindow()
+    try:
+        window.apply_settings(Settings())
+        assert (window.hint_before.text(), window.keycap.text()) == ("Hold", "Right Ctrl")
+        assert "Double-tap" in window.subtitle.text() and "English" in window.shortcut.text()
+        assert window.privacy_title.objectName() == "success" and "Nothing leaves" in window.privacy.text()
+        window.apply_settings(replace(Settings(), hotkey="Ctrl+Alt+D", shortcut_mode="toggle", language=None,
+                                      spoken_languages=["en", "de"], ai_cleanup="always", ai_model="m",
+                                      ai_base_url="https://api.example.com/v1"))
+        assert (window.hint_before.text(), window.keycap.text()) == ("Press", "Ctrl+Alt+D")
+        assert "English + German" in window.shortcut.text()
+        assert window.privacy_title.objectName() == "warning" and "never audio" in window.privacy.text()
+        for label in (window.privacy_title, window.privacy):
+            assert "\\" not in label.text() and "\n" not in label.text()
+        window.show_last("<b>not markup</b>   " + "word " * 200)
+        shown = window.last_text.text()
+        assert shown.startswith("<b>not markup</b> word") and shown.endswith("…")
+        assert len(shown) <= window.LAST_LIMIT + 1
+        window.show_stats({"words_today": 12840, "words_total": 1_284_031, "wpm": 148.4, "minutes_saved": 20931})
+        assert [window.stat_values[key].text() for key in ("today", "total", "wpm", "saved")] == [
+            "12.8k", "1.28M", "148", "20.9k"]
+    finally:
+        window.quitting = True
+        window.close()
+        window.deleteLater()
+
+
+def test_hidden_guide_does_not_make_the_home_page_taller(application):
+    window = ui.MainWindow()
+    try:
+        window.apply_settings(Settings())
+        page = window.home_page
+        window.set_onboarding(True)
+        assert window.onboarding and not window.welcome.isHidden() and window.usual.isHidden()
+        with_guide = page.layout().totalHeightForWidth(700)
+        window.set_onboarding(False)
+        assert not window.onboarding and window.welcome.isHidden() and not window.usual.isHidden()
+        everyday = page.layout().totalHeightForWidth(700)
+        assert everyday < with_guide  # the hidden guide takes no room
+        # The practice box asks for its minimum, so the guide fits the default window.
+        assert window.practice.sizeHint().height() == window.practice.minimumHeight() == 84
+    finally:
+        window.quitting = True
+        window.close()
+
+
+def test_home_page_stays_readable_in_a_very_wide_window(application):
+    window = ui.MainWindow()
+    try:
+        window.apply_settings(Settings())
+        window.set_onboarding(False)
+        window.resize(2400, 1300)
+        window.show()
+        application.processEvents()
+        assert window.home_page.width() == window.PAGE_WIDTH  # the page does not stretch across the screen
+        assert window.plate.height() <= window.PLATE_HEIGHT
+        area = window.pages.widget(0)
+        left = window.home_page.mapTo(area, window.home_page.rect().topLeft()).x()
+        right = area.viewport().width() - left - window.home_page.width()
+        assert abs(left - right) <= 2  # and sits in the middle
+    finally:
+        window.close()
+        window.deleteLater()

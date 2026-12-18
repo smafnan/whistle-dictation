@@ -1,43 +1,54 @@
-"""Render documentation screenshots without opening a device or registering a shortcut."""
+"""Render the documentation screenshot without opening a device or registering a shortcut."""
 import os
+import time
+from dataclasses import replace
 from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QFontDatabase
+from PySide6.QtWidgets import QApplication
 
 from whistle_dictation.config import Settings
-from whistle_dictation.ui import STYLE, MainWindow
+from whistle_dictation.history import HistoryEntry
+from whistle_dictation import motion, theme
+from whistle_dictation.theme import DARK, stylesheet
+from whistle_dictation.ui import MainWindow
 
 
 def main():
     application = QApplication([])
-    for name in ("segoeui.ttf", "segoeuib.ttf"):
-        QFontDatabase.addApplicationFont(str(Path("C:/Windows/Fonts") / name))
-    application.setStyleSheet(STYLE)
+    for name in ("SegUIVar.ttf", "segoeui.ttf", "segoeuib.ttf", "bahnschrift.ttf"):
+        font = Path("C:/Windows/Fonts") / name
+        if font.exists():
+            QFontDatabase.addApplicationFont(str(font))
+    theme.use(DARK)
+    clock = motion.clock()
+    clock.enabled = clock.manual = True  # animate by hand: the picture shows the sand as it looks in use
+    application.setStyleSheet(stylesheet(DARK))
     window = MainWindow()
-    window.apply_settings(Settings())
-    window.status.setText("Ready — click your textbox and press the shortcut.")
+    window.apply_settings(replace(Settings(), language=None, spoken_languages=["en", "de"],
+                                  recognizer="cohere"))
+    window.status.setText("Ready. Click a text field and press your shortcut.")
     window.cancel_button.setEnabled(False)
     window.retry_button.setEnabled(False)
-    import time
-
-    from whistle_dictation.history import HistoryEntry
-
     now = time.time()
     entries = [  # synthetic examples only
-        HistoryEntry("This is a test of local voice dictation. Please schedule a meeting for tomorrow morning.",
-                     "", "turbo", 4.8, 6.3, created=now),
-        HistoryEntry("Please send the updated proposal to the whole team before the meeting.", "",
-                     "parakeet", 0.6, 4.1, note="re-transcribed", created=now - 120),
+        HistoryEntry("Please send the updated proposal to the whole team before the meeting on Thursday.",
+                     "", "cohere", 0.3, 5.2, created=now),
+        HistoryEntry("Können Sie mir bitte die Unterlagen bis morgen Nachmittag schicken?", "",
+                     "cohere", 0.3, 4.1, note="hands-free", created=now - 120),
     ]
     window.show_history(entries, entries[0].id)
     window.transcript.setPlainText(entries[0].text)
-    window.details.setText("Whisper large-v3-turbo · 4.80s")
-    window.rerun_model.addItem("with Parakeet TDT 0.6B v3", "parakeet")
+    window.show_last(entries[0].text)
+    window.show_stats({"words_today": 412, "words_total": 18240, "wpm": 142, "minutes_saved": 310})
+    window.set_onboarding(False)
     window.show()
     application.processEvents()
+    for _ in range(4 * 60):  # four seconds: the sand has poured in and drawn its figure
+        clock.advance(1 / 60)
+        application.processEvents()
     output = Path(__file__).resolve().parents[1] / "docs" / "app-preview.png"
     window.grab().save(str(output))
     window.quitting = True

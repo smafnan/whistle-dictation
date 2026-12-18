@@ -76,14 +76,18 @@ def test_recognition_requests_translation_only_when_enabled_and_supported():
 
 def test_catalog_pins_every_file_with_full_sha256_and_size():
     assert RECOGNIZERS == set(models.CATALOG)
-    assert {"turbo", "parakeet", "parakeet_en", "whisper_small", "whistle"} <= set(models.CATALOG)
+    assert {"cohere", "cohere_nano", "turbo_gpu", "turbo", "parakeet", "parakeet_en", "whisper_small",
+            "whistle"} <= set(models.CATALOG)
     for spec in models.CATALOG.values():
         if spec.engine == "whistle":
             continue
         assert len(spec.revision) == 40 and spec.repository
         assert spec.files and all(len(item.sha256) == 64 and int(item.sha256, 16) >= 0 and item.size > 0
                                   for item in spec.files)
-        assert spec.engine in {"whisper", "onnx"} and (spec.engine != "onnx" or spec.onnx_name)
+        assert spec.engine in {"gguf", "openvino", "whisper", "onnx"} and (spec.engine != "onnx" or spec.onnx_name)
+        # A GGUF model is one file, needs a GPU and takes no vocabulary prompt.
+        assert spec.engine != "gguf" or (len(spec.files) == 1 and spec.files[0].name.endswith(".gguf")
+                                         and spec.needs_gpu and not spec.hints)
     assert [spec.id for spec in models.CATALOG.values() if spec.translate] == ["whisper_small"]
 
 
@@ -347,5 +351,549 @@ def test_recognize_detailed_reports_first_language_and_raw_text():
 def test_transcription_result_carries_raw_text_and_detected_language_for_fillers():
     model = SimpleNamespace(transcribe=lambda chunk, **options: {"text": "äh wir gehen", "language": "de"})
     result = engine.transcribe_recording(model, CapturedAudio(np.full(16000, 0.1, np.float32), 16000),
-                                         Settings(language=None))
+                                         Settings(language=None, spoken_languages=["en", "de"]))
     assert (result["raw_text"], result["language"], result["text"]) == ("äh wir gehen", "de", "Wir gehen")
+
+
+def clip():
+    return CapturedAudio(np.full(16000, 0.1, np.float32), 16000)
+
+
+def test_bilingual_user_gets_each_dictation_in_its_own_language_without_a_reported_language():
+    # Parakeet reports no language: the text decides between the languages the user speaks.
+    settings = Settings(language=None, spoken_languages=["en", "de"])
+    german = SimpleNamespace(transcribe=lambda chunk, **options: {"text": "ähm ich möchte das Konto wechseln"})
+    english = SimpleNamespace(transcribe=lambda chunk, **options: {"text": "um I would like to change the account"})
+    assert engine.transcribe_recording(german, clip(), settings)["language"] == "de"
+    result = engine.transcribe_recording(english, clip(), settings)
+    assert result["language"] == "en" and result["text"] == "I would like to change the account"
+
+
+def test_detection_outside_the_users_languages_is_overridden_by_the_text():
+    settings = Settings(language=None, spoken_languages=["en", "de"])
+    model = SimpleNamespace(transcribe=lambda chunk, **options: {"text": "wir gehen nach Hause", "language": "nl"})
+    assert engine.transcribe_recording(model, clip(), settings)["language"] == "de"
+
+
+def test_candidates_reach_only_recognizers_that_accept_them_and_only_in_automatic_mode():
+    seen = []
+    capable = SimpleNamespace(accepts_candidates=True,
+                              transcribe=lambda chunk, **options: seen.append(options) or {"text": "hi"})
+    plain = SimpleNamespace(transcribe=lambda chunk, **options: seen.append(options) or {"text": "hi"})
+    samples = np.full(16000, 0.1, np.float32)
+    engine.recognize_detailed(capable, samples, Settings(language=None, spoken_languages=["en", "de"]))
+    engine.recognize_detailed(capable, samples, Settings(language="de", spoken_languages=["en", "de"]))
+    engine.recognize_detailed(plain, samples, Settings(language=None, spoken_languages=["en", "de"]))
+    assert [options.get("candidates") for options in seen] == [["en", "de"], None, None]
+
+
+def test_whisper_decodes_again_when_it_detects_a_language_the_user_does_not_speak():
+    class Detecting:
+        def __init__(self):
+            self.languages = []
+
+        def transcribe(self, samples, **options):
+            self.languages.append(options["language"])
+            detected = options["language"] or "nl"
+            info = SimpleNamespace(language=detected, all_language_probs=[("nl", 0.5), ("de", 0.4), ("en", 0.1)])
+            return [SimpleNamespace(text="wir gehen" if detected == "de" else "we gaan")], info
+
+    model = Detecting()
+    result = whisper_with(model).transcribe(np.zeros(16000, np.float32), language=None, keywords=[],
+                                            candidates=["en", "de"])
+    assert model.languages == [None, "de"] and result == {"text": "wir gehen", "language": "de"}
+    model.languages.clear()
+    whisper_with(model).transcribe(np.zeros(16000, np.float32), language=None, keywords=[], candidates=["nl", "de"])
+    assert model.languages == [None]  # detection already inside the set: one pass only
+
+
+class Result:
+    def __init__(self, text, language):
+        self.text, self.language = text, language
+
+    def __str__(self):
+        return self.text
+
+
+class ScriptedPipeline:
+    """Returns what Whisper 'detects' unless a language is forced."""
+
+    def __init__(self, detected):
+        self.calls, self.detected = [], detected
+
+    def generate(self, samples, **options):
+        self.calls.append(options)
+        language = options["language"].strip("<|>") if "language" in options else self.detected
+        text = {"de": " Wir gehen nach Hause. ", "en": " We are going home. ", "nl": " Wij gaan naar huis. "}[language]
+        return Result(text, language)
+
+
+def openvino_with(pipeline):
+    from whistle_dictation import ovwhisper
+
+    recognizer = object.__new__(ovwhisper.OpenVinoWhisperRecognizer)
+    recognizer.pipe = pipeline
+    return recognizer
+
+
+def test_gpu_whisper_reports_detected_language_and_sends_a_style_prompt(monkeypatch):
+    monkeypatch.setattr(vad, "speech_only", lambda samples: samples)
+    pipeline = ScriptedPipeline("de")
+    result = openvino_with(pipeline).transcribe(np.ones(16000, np.float32), language=None, keywords=["Kubernetes"],
+                                                candidates=["en", "de"])
+    assert result == {"text": "Wir gehen nach Hause.", "language": "de"}
+    options = pipeline.calls[0]
+    assert "language" not in options and options["task"] == "transcribe"
+    assert options["initial_prompt"] == "Hello, how are you? Hallo, wie geht es Ihnen? Kubernetes."
+
+
+def test_gpu_whisper_fixed_language_is_forced(monkeypatch):
+    monkeypatch.setattr(vad, "speech_only", lambda samples: samples)
+    pipeline = ScriptedPipeline("de")
+    result = openvino_with(pipeline).transcribe(np.ones(16000, np.float32), language="en", keywords=[])
+    assert result["language"] == "en" and pipeline.calls[0]["language"] == "<|en|>"
+    assert pipeline.calls[0]["initial_prompt"] == "Hello, how are you?"
+
+
+def test_gpu_whisper_redecodes_when_detection_leaves_the_users_languages(monkeypatch):
+    monkeypatch.setattr(vad, "speech_only", lambda samples: samples)
+    pipeline = ScriptedPipeline("nl")
+    result = openvino_with(pipeline).transcribe(np.ones(16000, np.float32), language=None, keywords=[],
+                                                candidates=["en", "de"])
+    assert len(pipeline.calls) == 2 and pipeline.calls[1]["language"] in ("<|en|>", "<|de|>")
+    assert result["language"] in ("en", "de")
+
+
+def test_gpu_whisper_never_decodes_silence(monkeypatch):
+    monkeypatch.setattr(vad, "speech_only", lambda samples: None)
+    pipeline = ScriptedPipeline("en")
+    assert openvino_with(pipeline).transcribe(np.zeros(16000, np.float32), language=None, keywords=[]) == {"text": ""}
+    assert pipeline.calls == []
+
+
+def test_style_prompt_follows_spoken_languages_and_is_bounded():
+    from whistle_dictation.language import PROMPT_LIMIT, style_prompt
+
+    assert style_prompt(["de"], []) == "Hallo, wie geht es Ihnen?"
+    assert style_prompt([], []) == "Hello, how are you?"
+    assert len(style_prompt(["en", "de"], ["Wort" * 30] * 10)) == PROMPT_LIMIT
+
+
+@pytest.fixture(autouse=True)
+def fresh_gpu_answers(monkeypatch):
+    """Each test starts without remembered GPU answers (they are cached once per app run)."""
+    monkeypatch.setattr(models, "_GPUS", {})
+    monkeypatch.setattr(models, "_probe_waited", 0.0)
+
+
+def gpus_here(monkeypatch, gguf=(), openvino=()):
+    """Answer the GPU question without starting a probe process."""
+    monkeypatch.setattr(models, "_GPUS", {"gguf": list(gguf), "openvino": list(openvino)})
+
+
+ARC = ("Intel(R) Arc(TM) 140V GPU (16GB)", 19_293_264_568)
+
+
+def test_gpu_model_is_recommended_only_when_installed_and_usable(tmp_path, monkeypatch):
+    present = {"turbo", "parakeet"}
+    monkeypatch.setattr(models, "installed", lambda root, model_id: model_id in present)
+    gpus_here(monkeypatch, openvino=[("Intel(R) Arc(TM) 140V GPU", 0)])
+    assert models.recommended(tmp_path) == "turbo"
+    present.add("turbo_gpu")
+    assert models.recommended(tmp_path) == "turbo_gpu" and models.usable("turbo_gpu")
+    gpus_here(monkeypatch)
+    assert models.recommended(tmp_path) == "turbo" and not models.usable("turbo_gpu")
+    assert models.usable("parakeet")
+
+
+def test_gpu_question_is_asked_once_in_a_separate_process(monkeypatch):
+    asked, probe = [], models._probe_gpus
+    monkeypatch.setattr(models, "_probe_gpus", lambda engine, seconds: asked.append(engine) or [ARC])
+    assert models.gpus("gguf") == [ARC] and models.gpus("gguf") == [ARC] and asked == ["gguf"]
+    # The real probe: a child process answers through a pipe (an unknown engine has no GPUs).
+    assert probe("none") == []
+
+
+def test_gpu_probes_of_one_run_share_one_time_limit(monkeypatch):
+    clock, asked = SimpleNamespace(now=0.0), []
+
+    def probe(engine, seconds):
+        asked.append((engine, seconds))
+        clock.now += {"gguf": 0.3, "openvino": seconds}[engine]  # the second driver hangs
+        return []
+
+    monkeypatch.setattr(models, "_probe_gpus", probe)
+    monkeypatch.setattr(models.time, "monotonic", lambda: clock.now)
+    assert models.gpus("gguf") == [] and models.gpus("openvino") == []
+    assert asked[0] == ("gguf", 20) and asked[1] == ("openvino", pytest.approx(19.7))
+    asked.clear()
+    assert models.gpus("other") == [] and asked == []  # no time left: not asked at all
+
+
+def test_gpu_probe_child_reports_devices_and_always_answers(monkeypatch):
+    from whistle_dictation import transcribecpp
+
+    sent = []
+    pipe = SimpleNamespace(send=sent.append, close=lambda: None)
+    monkeypatch.setattr(transcribecpp, "gpu_devices", lambda: [SimpleNamespace(description=ARC[0], memory_total=ARC[1])])
+    models._report_gpus("gguf", pipe)
+    monkeypatch.setattr(transcribecpp, "gpu_devices", lambda: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        models._report_gpus("gguf", pipe)
+    assert sent == [[ARC], []]  # a failing driver still answers, so the app does not wait for the timeout
+
+
+def probe_children():
+    import multiprocessing
+
+    return [child for child in multiprocessing.active_children() if child.name.startswith("whistle-gpu-probe")]
+
+
+def test_gpu_probe_reads_the_childs_answer_through_the_pipe(monkeypatch):
+    import gpu_probe_children
+
+    monkeypatch.setattr(models, "_report_gpus", gpu_probe_children.answer)
+    assert models._probe_gpus("gguf") == [("Test card", 123)] and not probe_children()
+
+
+def test_gpu_probe_stops_a_child_that_hangs(monkeypatch):
+    import gpu_probe_children
+
+    monkeypatch.setattr(models, "_report_gpus", gpu_probe_children.hang)
+    monkeypatch.setattr(models, "PROBE_SECONDS", 1)
+    started = time.monotonic()
+    assert models._probe_gpus("gguf") == []
+    assert time.monotonic() - started < 4 and not probe_children()
+
+
+def test_gpu_probe_waits_only_as_long_as_it_is_given(monkeypatch):
+    import gpu_probe_children
+
+    monkeypatch.setattr(models, "_report_gpus", gpu_probe_children.hang)
+    started = time.monotonic()
+    assert models._probe_gpus("gguf", 0.5) == []  # PROBE_SECONDS stays 20
+    assert time.monotonic() - started < 4 and not probe_children()
+
+
+def test_gpu_probe_does_not_wait_for_a_child_that_died_at_start(monkeypatch):
+    import gpu_probe_children
+
+    monkeypatch.setattr(models, "_report_gpus", gpu_probe_children.answer)
+    monkeypatch.setenv("WHISTLE_TEST_PROBE_DIES_AT_START", str(__import__("os").getpid()))
+    started = time.monotonic()
+    assert models._probe_gpus("gguf") == []
+    assert time.monotonic() - started < models.PROBE_SECONDS / 2 and not probe_children()
+
+
+def test_gpu_model_loader_passes_the_compile_cache(tmp_path, monkeypatch):
+    from whistle_dictation import ovwhisper
+
+    built = []
+    monkeypatch.setattr(models, "verify", lambda root, selected: tmp_path / selected)
+    monkeypatch.setattr(ovwhisper, "OpenVinoWhisperRecognizer", lambda directory, cache: built.append((directory.name, cache)))
+    engine.load_recognizer(tmp_path, "turbo_gpu")
+    assert built == [("turbo_gpu", tmp_path / "data" / "cache" / "openvino")]
+
+
+class FakeGgufSession:
+    def __init__(self, text="Wir gehen nach Hause. ", language=""):
+        self.calls, self.text, self.language = [], text, language
+
+    def run(self, samples, **options):
+        self.calls.append((len(samples), options))
+        return SimpleNamespace(text=self.text, language=self.language)
+
+
+def gguf_with(session, languages=("en", "de")):
+    from whistle_dictation import transcribecpp
+
+    recognizer = object.__new__(transcribecpp.GgufRecognizer)
+    recognizer.session, recognizer.languages = session, frozenset(languages)
+    recognizer._engine = SimpleNamespace(OutputTruncated=FakeOutputTruncated, OutOfMemory=FakeOutOfMemory)
+    return recognizer
+
+
+def test_gguf_model_gets_the_language_and_reports_none_of_its_own(monkeypatch):
+    monkeypatch.setattr(vad, "speech_only", lambda samples: samples)
+    session = FakeGgufSession()
+    recognizer = gguf_with(session)
+    # The dictionary words are not sent: these models take no vocabulary prompt.
+    assert recognizer.transcribe(np.ones(16000, np.float32), language="de", keywords=["Kubernetes"]) == {
+        "text": "Wir gehen nach Hause."}
+    assert recognizer.transcribe(np.ones(8000, np.float32), language=None, keywords=[]) == {"text": "Wir gehen nach Hause."}
+    assert session.calls == [(16000, {"language": "de"}), (8000, {"language": None})]
+
+
+def test_gguf_model_leaves_an_unknown_language_to_its_own_detection(monkeypatch):
+    monkeypatch.setattr(vad, "speech_only", lambda samples: samples)
+    session = FakeGgufSession(language="de")
+    result = gguf_with(session).transcribe(np.ones(16000, np.float32), language="sv", keywords=[])
+    assert session.calls[0][1] == {"language": None}
+    assert result == {"text": "Wir gehen nach Hause.", "language": "de"}  # passed on when a model does report one
+
+
+def test_gguf_model_never_decodes_silence(monkeypatch):
+    monkeypatch.setattr(vad, "speech_only", lambda samples: None)
+    session = FakeGgufSession("I'm not sure.")
+    assert gguf_with(session).transcribe(np.zeros(16000, np.float32), language="en", keywords=[]) == {"text": ""}
+    assert session.calls == []
+
+
+class FakeOutOfMemory(Exception):
+    pass
+
+
+class FakeOutputTruncated(Exception):
+    partial_result = None
+
+
+def fake_engine(devices, load_error=None):
+    built = SimpleNamespace(models=[], sessions=[], silenced=[])
+
+    class Model:
+        def __init__(self, path, device=None):
+            if load_error is not None:
+                raise load_error
+            built.models.append((path, device))
+            self.capabilities = SimpleNamespace(languages=("en", "de", "fr"))
+
+        def session(self):
+            built.sessions.append(FakeGgufSession(""))
+            return built.sessions[-1]
+
+    built.module = SimpleNamespace(Model=Model, backends=lambda: devices, set_log_callback=built.silenced.append,
+                                   OutOfMemory=FakeOutOfMemory, OutputTruncated=FakeOutputTruncated)
+    return built
+
+
+def device(description, device_type, memory_total=0):
+    return SimpleNamespace(kind="cpu" if device_type == "cpu" else "vulkan", description=description,
+                           device_type=device_type, memory_total=memory_total)
+
+
+def model_file(tmp_path, size):
+    path = tmp_path / "model.gguf"
+    with open(path, "wb") as handle:
+        handle.truncate(size)  # sparse: only its size matters here
+    return path
+
+
+def test_gguf_model_loads_on_the_gpu_and_warms_up(tmp_path, monkeypatch):
+    import sys
+
+    from whistle_dictation import transcribecpp
+
+    gpu = device("Intel(R) Arc(TM) 140V GPU (16GB)", "igpu", ARC[1])
+    built = fake_engine([gpu, device("CPU", "cpu")])
+    monkeypatch.setitem(sys.modules, "transcribe_cpp", built.module)
+    monkeypatch.setattr(vad, "speech_only", lambda samples: None)
+    assert transcribecpp.gpu_name() == "Intel(R) Arc(TM) 140V GPU (16GB)"
+    path = model_file(tmp_path, 1000)
+    recognizer = transcribecpp.GgufRecognizer(path)
+    assert built.models == [(path, gpu)] and recognizer.languages == {"en", "de", "fr"}
+    assert built.sessions[0].calls == [(16000, {"language": "en"})]  # the slow first run happens while loading
+    assert built.silenced and set(built.silenced) == {None}  # the native library's log lines are switched off
+
+
+def test_gguf_model_needs_a_gpu(tmp_path, monkeypatch):
+    import sys
+
+    from whistle_dictation import transcribecpp
+
+    monkeypatch.setitem(sys.modules, "transcribe_cpp", fake_engine([device("CPU", "cpu")]).module)
+    assert transcribecpp.gpu_name() is None and transcribecpp.gpu_devices() == []
+    with pytest.raises(RuntimeError, match=r"Vulkan driver.*Choose Parakeet TDT 0\.6B v3 or Whisper "
+                                           r"large-v3-turbo under Settings → General → Speech model"):
+        transcribecpp.GgufRecognizer(model_file(tmp_path, 1000))
+    monkeypatch.setitem(sys.modules, "transcribe_cpp", None)  # engine not installed: importing fails
+    assert transcribecpp.gpu_name() is None and transcribecpp.gpu_devices() == []
+    gpus_here(monkeypatch)
+    assert not models.usable("cohere") and not models.usable("cohere_nano")
+
+
+def test_gguf_model_prefers_a_graphics_card_with_room_for_it(tmp_path, monkeypatch):
+    import sys
+
+    from whistle_dictation import transcribecpp
+
+    small_card = device("Small card", "gpu", 2_000_000_000)
+    built_in = device("Built-in GPU", "igpu", 16_000_000_000)
+    big_card = device("Big card", "gpu", 8_000_000_000)
+    odd = device("Accelerator", "accel", 64_000_000_000)
+    monkeypatch.setitem(sys.modules, "transcribe_cpp", fake_engine([built_in, odd, small_card, big_card]).module)
+    assert [found.description for found in transcribecpp.gpu_devices()] == ["Big card", "Small card", "Built-in GPU"]
+    assert transcribecpp.gpu_name(9_000_000_000) == "Built-in GPU"
+    assert transcribecpp.gpu_name(20_000_000_000) is None
+    # The same rule decides which models Settings and the first start offer.
+    gpus_here(monkeypatch, gguf=[("Small card", 2_000_000_000)])
+    assert models.usable("cohere_nano") and not models.usable("cohere")
+    gpus_here(monkeypatch, gguf=[("Driver that does not say", 0)])
+    assert models.usable("cohere")
+
+
+def test_gguf_model_too_big_for_the_gpu_says_what_to_do(tmp_path, monkeypatch):
+    import sys
+
+    from whistle_dictation import transcribecpp
+
+    monkeypatch.setitem(sys.modules, "transcribe_cpp", fake_engine([device("Small card", "gpu", 1_000)]).module)
+    with pytest.raises(RuntimeError, match="graphics memory.*Choose Small model or a CPU model"):
+        transcribecpp.GgufRecognizer(model_file(tmp_path, 10_000), smaller="Small model")
+    with pytest.raises(RuntimeError, match=r"Choose a CPU model \(Parakeet TDT 0\.6B v3 or Whisper "
+                                           r"large-v3-turbo\) under Settings → General → Speech model"):
+        transcribecpp.GgufRecognizer(model_file(tmp_path, 10_000))  # nothing smaller to suggest
+    engine_out_of_memory = fake_engine([device("Card", "gpu", 0)], load_error=FakeOutOfMemory("out of memory (status 7)"))
+    monkeypatch.setitem(sys.modules, "transcribe_cpp", engine_out_of_memory.module)
+    with pytest.raises(RuntimeError, match="Card has too little free graphics memory.*Small model"):
+        transcribecpp.GgufRecognizer(model_file(tmp_path, 10_000), smaller="Small model")
+
+
+def test_gguf_model_out_of_memory_while_writing_says_what_to_do(monkeypatch):
+    monkeypatch.setattr(vad, "speech_only", lambda samples: samples)
+
+    class Full:
+        def run(self, samples, **options):
+            raise FakeOutOfMemory("out of memory (status 7)")
+
+    recognizer = gguf_with(Full())
+    recognizer._instead = "a CPU model (Parakeet TDT 0.6B v3 or Whisper large-v3-turbo)"
+    with pytest.raises(RuntimeError, match="ran out of free memory while writing this dictation.*CPU model"):
+        recognizer.transcribe(np.ones(16000, np.float32), language="en", keywords=[])
+
+
+def test_gguf_model_keeps_the_text_of_a_run_the_engine_cut_short(monkeypatch):
+    monkeypatch.setattr(vad, "speech_only", lambda samples: samples)
+
+    class Cut:
+        def __init__(self, partial):
+            self.partial = partial
+
+        def run(self, samples, **options):
+            error = FakeOutputTruncated("output truncated")
+            error.partial_result = self.partial
+            raise error
+
+    recognizer = gguf_with(Cut(SimpleNamespace(text=" Wir gehen ", language="")))
+    assert recognizer.transcribe(np.ones(16000, np.float32), language="de", keywords=[]) == {"text": "Wir gehen"}
+    recognizer.session = Cut(None)
+    with pytest.raises(FakeOutputTruncated):  # nothing to keep: the failure is reported as usual
+        recognizer.transcribe(np.ones(16000, np.float32), language="de", keywords=[])
+
+
+def test_most_accurate_then_fastest_gpu_model_is_recommended(tmp_path, monkeypatch):
+    present = {"turbo", "parakeet", "turbo_gpu", "cohere_nano"}
+    monkeypatch.setattr(models, "installed", lambda root, model_id: model_id in present)
+    gpus_here(monkeypatch, gguf=[ARC], openvino=[("Intel(R) Arc(TM) 140V GPU", 0)])
+    assert models.recommended(tmp_path) == "cohere_nano"
+    present.add("cohere")
+    assert models.recommended(tmp_path) == "cohere"
+    # A model that failed to start is skipped, then the next one, down to the CPU.
+    assert models.recommended(tmp_path, exclude={"cohere"}) == "cohere_nano"
+    assert models.recommended(tmp_path, exclude={"cohere", "cohere_nano", "turbo_gpu"}) == "turbo"
+    gpus_here(monkeypatch, openvino=[("Intel(R) Arc(TM) 140V GPU", 0)])
+    assert models.recommended(tmp_path) == "turbo_gpu"
+
+
+def test_doctor_checks_the_model_the_first_start_will_use(tmp_path, monkeypatch, capsys):
+    import json
+
+    from whistle_dictation import __main__ as main_module, audio
+
+    present = {"cohere_nano", "turbo_gpu", "turbo"}
+    monkeypatch.setattr(models, "installed", lambda root, model_id: model_id in present)
+    gpus_here(monkeypatch, gguf=[ARC], openvino=[("Intel(R) Arc(TM) 140V GPU", 0)])
+    monkeypatch.setattr(main_module, "verify_runtime", lambda root: {"ok": True})
+    monkeypatch.setattr(main_module, "configure_environment", lambda root: None)
+    monkeypatch.setattr(audio, "input_devices", lambda: [])
+    tried, loaded = [], []
+
+    def start_failure(root, model_id):  # in the speech worker, where a driver crash is survivable
+        tried.append(model_id)
+        return "Speech engine stopped unexpectedly. Use Retry engine." if model_id == "cohere_nano" else None
+
+    def load(root, model_id):
+        loaded.append(model_id)
+        if model_id == "cohere_nano":
+            raise RuntimeError("Vulkan driver fault")
+        return SimpleNamespace(transcribe=lambda samples, **options: {"text": ""})
+
+    monkeypatch.setattr(main_module, "start_failure", start_failure)
+    monkeypatch.setattr(engine, "load_recognizer", load)
+    assert main_module.doctor(tmp_path) == 0  # no settings file: the first-start choice is checked
+    report = json.loads(capsys.readouterr().out)
+    assert tried == ["cohere_nano", "turbo_gpu"] and loaded == ["turbo_gpu"]
+    assert report["recognizer"] == models.get("turbo_gpu").label
+    assert report["gpu_model_warnings"] == [
+        "Cohere Transcribe 2 Nano · GPU: Speech engine stopped unexpectedly. Use Retry engine."]
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "settings.json").write_text(json.dumps({"recognizer": "cohere_nano"}), encoding="utf-8")
+    assert main_module.doctor(tmp_path) == 1  # a model the user chose is never swapped silently
+    assert "Vulkan driver fault" in json.loads(capsys.readouterr().out)["error"]
+    assert tried == ["cohere_nano", "turbo_gpu"]  # and is not tried in the worker first
+    # A saved pick the app made that has not run yet is checked like a first start.
+    (tmp_path / "data" / "settings.json").write_text(
+        json.dumps({"recognizer": "cohere_nano", "automatic_model": True}), encoding="utf-8")
+    assert main_module.doctor(tmp_path) == 0
+    assert json.loads(capsys.readouterr().out)["recognizer"] == models.get("turbo_gpu").label
+    assert tried[2:] == ["cohere_nano", "turbo_gpu"]
+
+
+def test_doctor_report_survives_output_in_a_legacy_code_page(tmp_path, monkeypatch):
+    import json
+
+    from whistle_dictation import __main__ as main_module, audio
+
+    monkeypatch.setattr(models, "installed", lambda root, model_id: model_id in {"cohere_nano", "turbo"})
+    gpus_here(monkeypatch, gguf=[ARC])
+    monkeypatch.setattr(main_module, "verify_runtime", lambda root: {"ok": True})
+    monkeypatch.setattr(main_module, "configure_environment", lambda root: None)
+    monkeypatch.setattr(audio, "input_devices", lambda: [{"index": 0, "name": "Mikrofon 麦克风"}])
+    monkeypatch.setattr(main_module, "start_failure",
+                        lambda root, model_id: "Choose it under Settings → General → Speech model.")
+    monkeypatch.setattr(engine, "load_recognizer",
+                        lambda root, model_id: SimpleNamespace(transcribe=lambda samples, **options: {"text": ""}))
+    output = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")  # as Setup's output when redirected
+    monkeypatch.setattr(main_module.sys, "stdout", output)
+    assert main_module.doctor(tmp_path) == 0
+    output.seek(0)
+    report = json.loads(output.read())
+    assert report["gpu_model_warnings"][0].endswith("Settings → General → Speech model.")
+
+
+def test_doctor_worker_check_reports_why_a_model_did_not_start(tmp_path, monkeypatch):
+    from whistle_dictation import __main__ as main_module
+
+    # A real speech worker: the model is not installed in this empty folder.
+    assert "not installed" in main_module.start_failure(tmp_path, "cohere_nano")
+
+    def cannot_start(service):
+        raise RuntimeError("spawn failed")
+
+    def cannot_close(service):
+        raise ValueError("still running")
+
+    monkeypatch.setattr(engine.EngineService, "start", cannot_start)
+    monkeypatch.setattr(engine.EngineService, "close", cannot_close)
+    assert main_module.start_failure(tmp_path, "cohere_nano") == "spawn failed"  # a warning, not a crash
+
+
+def test_intel_gpu_model_without_an_intel_gpu_names_the_cpu_models(tmp_path, monkeypatch):
+    from whistle_dictation import ovwhisper
+
+    core = SimpleNamespace(available_devices=["CPU"])
+    monkeypatch.setattr(ovwhisper, "_openvino", lambda: (SimpleNamespace(Core=lambda: core), None))
+    with pytest.raises(RuntimeError, match=r"Intel GPU.*Choose Parakeet TDT 0\.6B v3 or Whisper "
+                                           r"large-v3-turbo under Settings → General → Speech model"):
+        ovwhisper.OpenVinoWhisperRecognizer(tmp_path, tmp_path / "cache")
+
+
+def test_gguf_model_loader_opens_the_pinned_file(tmp_path, monkeypatch):
+    from whistle_dictation import transcribecpp
+
+    built = []
+    monkeypatch.setattr(models, "verify", lambda root, selected: tmp_path / selected)
+    monkeypatch.setattr(transcribecpp, "GgufRecognizer", lambda path, smaller=None: built.append((path, smaller)))
+    engine.load_recognizer(tmp_path, "cohere_nano")
+    engine.load_recognizer(tmp_path, "cohere")
+    assert built == [(tmp_path / "cohere_nano" / "cohere-transcribe-2.0-nano-Q8_0.gguf", None),
+                     (tmp_path / "cohere" / "cohere-transcribe-2.0-Q8_0.gguf", models.get("cohere_nano").label)]

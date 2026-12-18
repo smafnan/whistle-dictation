@@ -296,3 +296,37 @@ def test_inactive_standby_stream_is_reopened_on_start(microphone):
     assert stale.closed and len(microphone) == 2 and microphone[-1].started
     microphone[-1].feed(np.full(20, 0.2))
     assert len(recorder.stop().samples) == 20
+
+
+def test_pause_tracking_and_segments_for_hands_free(microphone):
+    recorder = MicrophoneRecorder(max_seconds=60)
+    recorder.start()
+    stream = microphone[-1]
+    stream.feed(np.full(300, 0.001))          # room noise before speaking
+    assert recorder.speech_seconds == 0 and recorder.silence_seconds == pytest.approx(0.3)
+    stream.feed(np.full(1200, 0.2))           # 1.2 s of speech at 1 kHz
+    assert recorder.speech_seconds == pytest.approx(1.2) and recorder.silence_seconds == 0
+    stream.feed(np.full(900, 0.001))          # a pause
+    assert recorder.silence_seconds == pytest.approx(0.9)
+    first = recorder.take_segment()
+    assert len(first.samples) == 2400 and not stream.closed
+    assert recorder.speech_seconds == 0 and recorder.silence_seconds == 0 and recorder.elapsed == 0
+    stream.feed(np.full(500, 0.2))
+    assert len(recorder.take_segment().samples) == 500
+    recorder.stop()
+    with pytest.raises(RuntimeError, match="not recording"):
+        recorder.take_segment()
+
+
+def test_speech_threshold_rises_with_room_noise(microphone):
+    recorder = MicrophoneRecorder(max_seconds=60)
+    recorder.start()
+    stream = microphone[-1]
+    for _ in range(80):
+        stream.feed(np.full(100, 0.01))       # a noisy room at a steady level
+    stream.feed(np.full(200, 0.012))          # barely above the noise: still not speech
+    assert recorder.speech_seconds < 0.4
+    before = recorder.speech_seconds
+    stream.feed(np.full(300, 0.2))
+    assert recorder.speech_seconds == pytest.approx(before + 0.3)
+    recorder.stop()

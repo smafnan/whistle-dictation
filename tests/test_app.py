@@ -89,6 +89,9 @@ class FakeRecorder:
         self.level = 0.0
         self.loudest = 0.1
         self.clipped = 0
+        self.speech_seconds = 1.0
+        self.silence_seconds = 0.0
+        self.segments_taken = 0
         self.captured = CapturedAudio(np.zeros(16000, dtype=np.float32), 16000)
 
     def start(self):
@@ -109,6 +112,12 @@ class FakeRecorder:
         self.held = False
         if self.close_error:
             raise self.close_error
+
+    def take_segment(self):
+        self.segments_taken += 1
+        self.speech_seconds = self.silence_seconds = 0.0
+        self.elapsed = 0.0
+        return CapturedAudio(np.full(16000, self.segments_taken / 100, dtype=np.float32), 16000)
 
     def open_standby(self):
         if self.open_error:
@@ -150,6 +159,7 @@ def harness(monkeypatch, tmp_path, qt_application):
         return recorder
 
     monkeypatch.setattr(app_module, "GlobalHotkey", make_hotkey)
+    monkeypatch.setattr(app_module, "KeyHook", make_hotkey)
     monkeypatch.setattr(app_module, "capture_target", capture)
     monkeypatch.setattr(app_module, "insert_text", insertion)
     # Tests must never read or write the real Run key.
@@ -371,15 +381,41 @@ def test_clear_transcript_preserves_active_request_and_control_state(harness):
     assert controller.window.cancel_button.isEnabled()
 
 
-def test_capture_failure_never_opens_microphone(harness):
+def test_dictation_without_a_text_field_at_the_start_uses_the_field_focused_at_the_end(harness):
     controller = harness.build()
     harness.capture.side_effect = NativeError("No focused field")
     controller.toggle()
+    assert controller.session.state == State.RECORDING and controller.session.target == app_module.LATER
+    request_id = controller.session.request_id
+    controller.toggle()
+    harness.capture.side_effect = None  # by now the user has clicked into a field
+    controller.handle_event(result(request_id))
+    harness.insertion.assert_called_once_with("Hello world. ", harness.target)
+    assert controller.indicator.state == "done"
 
-    assert not harness.recorders
-    assert controller.session.state == State.READY
-    assert "No focused field" in controller.window.status.text()
+
+def test_dictation_with_no_text_field_at_all_keeps_the_text_and_points_to_the_way_out(harness):
+    controller = harness.build()
+    harness.capture.side_effect = NativeError("No focused field")
+    request_id = begin_processing(controller)
+    controller.handle_event(result(request_id))
     harness.insertion.assert_not_called()
+    assert "No focused field" in controller.window.status.text()
+    assert controller.history.entries[0].note == "not inserted"
+    pill = controller.indicator
+    assert pill.state == "problem" and "Alt+Shift+Z writes it again" in pill.label.text()
+    harness.capture.side_effect = None
+    controller.paste_last()  # the user clicks a field and presses the write-again shortcut
+    harness.insertion.assert_called_once_with("Hello world.", harness.target)
+    assert pill.state == "done" and "written again" in controller.window.status.text()
+
+
+def test_unexpected_capture_errors_still_stop_before_the_microphone_opens(harness):
+    controller = harness.build()
+    harness.capture.side_effect = OSError("user32 unavailable")
+    controller.toggle()
+    assert not harness.recorders and controller.session.state == State.READY
+    assert "user32 unavailable" in controller.window.status.text()
 
 
 def test_stop_failure_closes_microphone_and_restores_ready(harness):
@@ -529,7 +565,7 @@ def test_settings_can_recover_previously_failed_hotkey_registration(harness):
     controller.edit_settings()
 
     assert controller._hotkey_error is None
-    assert controller.hotkey is harness.hotkeys[1]
+    assert controller.hotkey is harness.hotkeys[-1] and controller.hotkey.spec == "Ctrl+Alt+Shift+F24"
     assert controller.hotkey.started
     assert controller.settings.hotkey == "Ctrl+Alt+Shift+F24"
     assert controller.settings_path.is_file()
@@ -553,7 +589,7 @@ def test_settings_hotkey_conflict_preserves_registered_shortcut(harness):
     assert original_hotkey.stop_calls == 0
     assert controller.settings is original_settings
     assert not controller.settings_path.exists()
-    assert harness.hotkeys[1].stop_calls == 1
+    assert harness.hotkeys[-1].spec == "Ctrl+Alt+Shift+F24" and harness.hotkeys[-1].stop_calls == 1
     warning.assert_called_once()
 
 
@@ -610,7 +646,8 @@ def release(controller, held):
 
 def test_hold_or_toggle_long_press_stops_on_release(harness):
     controller = harness.build()
-    assert controller.settings.shortcut_mode == "hold_or_toggle"
+    assert controller.settings.shortcut_mode == "hold_or_double_tap"
+    assert controller.settings.hotkey == "RightCtrl"
     press(controller)
     assert controller.session.state == State.RECORDING
     release(controller, 0.8)
@@ -620,6 +657,7 @@ def test_hold_or_toggle_long_press_stops_on_release(harness):
 
 def test_hold_or_toggle_tap_keeps_recording_until_next_press(harness):
     controller = harness.build()
+    controller.settings = replace(controller.settings, shortcut_mode="hold_or_toggle")
     press(controller)
     release(controller, 0.1)
     assert controller.session.state == State.RECORDING
@@ -665,7 +703,7 @@ def test_release_after_cancel_or_auto_stop_is_ignored(harness, interruption):
 
 def test_release_from_a_failed_start_cannot_stop_a_later_recording(harness):
     controller = harness.build()
-    harness.capture.side_effect = NativeError("no focused field")
+    harness.capture.side_effect = OSError("the desktop is unavailable")
     press(controller)
     assert controller.session.state == State.READY
     harness.capture.side_effect = None
@@ -706,9 +744,9 @@ def test_settings_dialog_round_trips_new_options(harness, monkeypatch, tmp_path)
     monkeypatch.setattr(ui, "input_devices", lambda: [])
     dialog = ui.SettingsDialog(app_module.load_settings(harness.build().settings_path), root=tmp_path / "empty")
     try:
-        assert dialog.shortcut_mode.currentData() == "hold_or_toggle"
+        assert dialog.shortcut_mode.currentData() == "hold_or_double_tap"
         assert [dialog.recognizer.itemData(i) for i in range(dialog.recognizer.count())] == [
-            "turbo", "parakeet", "parakeet_en", "whisper_small", "whistle"]
+            "cohere", "cohere_nano", "turbo_gpu", "turbo", "parakeet", "parakeet_en", "whisper_small", "whistle"]
         assert "(not downloaded)" in dialog.recognizer.itemText(1)
         assert not dialog.translate.isEnabled()
         dialog.recognizer.setCurrentIndex(dialog.recognizer.findData("whisper_small"))
@@ -767,7 +805,7 @@ def active_escape(harness):
 @pytest.mark.parametrize("ending", ["result", "cancel_recording", "cancel_processing", "error",
                                     "too_short", "shutdown"])
 def test_escape_is_held_only_while_a_dictation_is_active(harness, ending):
-    controller = harness.build()
+    controller = harness.build(hotkey_override="Ctrl+Alt+Shift+Space")
     assert active_escape(harness) == []
     press(controller)
     assert [(key.spec, key.options["identifier"]) for key in active_escape(harness)] == [
@@ -1243,7 +1281,8 @@ def test_paste_method_pastes_and_restores_the_clipboard_later(harness, monkeypat
     restored = []
     pasted = []
     monkeypatch.setattr(app_module, "paste_text",
-                        lambda text, target: pasted.append((text, target)) or (lambda: restored.append(True)))
+                        lambda text, target, keys=None: pasted.append((text, target))
+                        or (lambda: restored.append(True)))
     controller = harness.build()
     controller.settings = replace(controller.settings, insert_method="paste")
     request_id = begin_processing(controller)
@@ -1494,3 +1533,1128 @@ def test_escape_chord_never_takes_task_managers_shortcut(harness):
     controller = harness.build(hotkey_override="Ctrl+Shift+F9")
     press(controller)
     assert [key.spec for key in active_escape(harness)] == ["Escape"]
+
+
+
+def test_single_key_uses_the_hook_and_chords_use_registered_hotkeys(harness):
+    controller = harness.build()
+    assert harness.hotkeys[0].spec == "RightCtrl" and "on_abort" in harness.hotkeys[0].options
+    controller._apply_settings(replace(controller.settings, hotkey="Ctrl+Alt+Space"))
+    assert controller.hotkey.spec == "Ctrl+Alt+Space" and controller.hotkey.options == {"identifier": 1}
+
+
+def test_single_key_only_claims_plain_escape(harness):
+    controller = harness.build()
+    press(controller)
+    assert [key.spec for key in active_escape(harness)] == ["Escape"]
+
+
+def test_double_tap_locks_hands_free_until_the_next_press(harness):
+    controller = harness.build()
+    press(controller)
+    first_request = controller.session.request_id
+    release(controller, 0.1)
+    assert controller.session.state == State.RECORDING and controller._tap_timer.isActive()
+    press(controller)  # second tap inside the window
+    assert controller._locked and controller.session.request_id == first_request
+    assert "Hands-free" in controller.window.status.text()
+    release(controller, 0.1)  # release of the second tap changes nothing
+    controller._tap_expired()
+    assert controller.session.state == State.RECORDING and len(harness.recorders) == 1
+    press(controller)  # one press finishes; what was said last is still transcribed
+    assert controller.session.state == State.READY and not controller._locked
+    assert len(harness.engine.submissions) == 1 and harness.recorders[-1].stop_calls == 1
+
+
+def test_lone_tap_is_discarded_with_a_hint_and_never_transcribed(harness):
+    controller = harness.build()
+    press(controller)
+    release(controller, 0.1)
+    controller._tap_timer.stop()
+    controller._tap_expired()
+    assert controller.session.state == State.READY and harness.engine.submissions == []
+    assert "double-tap" in controller.window.status.text()
+    assert harness.recorders[-1].close_calls == 1
+    controller.notice.assert_called_once()
+    press(controller)
+    release(controller, 0.1)
+    controller._tap_expired()
+    controller.notice.assert_called_once()  # the hint is not repeated within 30 seconds
+
+
+def test_chord_with_the_trigger_key_discards_silently(harness):
+    controller = harness.build()
+    press(controller)
+    controller._shortcut_aborted()
+    assert controller.session.state == State.READY and harness.engine.submissions == []
+    controller.notice.assert_not_called()
+    release(controller, 1.0)  # the late release belongs to nothing
+    assert controller.session.state == State.READY
+
+
+def test_abort_never_ends_a_locked_hands_free_session(harness):
+    controller = harness.build()
+    press(controller)
+    release(controller, 0.1)
+    press(controller)
+    controller._shortcut_aborted()
+    assert controller.session.state == State.RECORDING and controller._locked
+
+
+def lock_hands_free(controller):
+    press(controller)
+    release(controller, 0.1)
+    press(controller)
+    release(controller, 0.1)
+    assert controller._locked and controller.session.state == State.RECORDING
+
+
+def pause_after_speech(recorder, speech=1.2, silence=1.0):
+    recorder.speech_seconds, recorder.silence_seconds, recorder.elapsed = speech, silence, speech + silence
+
+
+def segment_result(harness, index=-1, text="Hello there."):
+    request_id = harness.engine.submissions[index][0]
+    return {"kind": "result", "request_id": request_id, "text": text, "raw_text": text.lower(),
+            "seconds": 0.3, "chunks": 1}
+
+
+def test_hands_free_inserts_each_utterance_at_a_pause_and_keeps_listening(harness):
+    controller = harness.build()
+    lock_hands_free(controller)
+    recorder = harness.recorders[-1]
+    recorder.speech_seconds, recorder.silence_seconds = 1.2, 0.3   # still talking
+    controller.tick()
+    assert recorder.segments_taken == 0 and harness.engine.submissions == []
+    pause_after_speech(recorder)
+    controller.tick()
+    assert recorder.segments_taken == 1 and len(harness.engine.submissions) == 1
+    assert controller.session.state == State.RECORDING and recorder.held
+    controller.handle_event(segment_result(harness, text="First sentence."))
+    harness.insertion.assert_called_once_with("First sentence. ", harness.target)
+    assert controller.session.state == State.RECORDING  # still listening
+    entry = controller.history.entries[0]
+    assert entry.note == "hands-free" and entry.audio is not None
+
+
+def test_hands_free_utterances_are_transcribed_one_at_a_time_in_order(harness):
+    controller = harness.build()
+    lock_hands_free(controller)
+    recorder = harness.recorders[-1]
+    for _ in range(2):
+        pause_after_speech(recorder)
+        controller.tick()
+    assert len(harness.engine.submissions) == 1 and len(controller._segments) == 1
+    controller.handle_event(segment_result(harness, text="One."))
+    assert len(harness.engine.submissions) == 2
+    controller.handle_event(segment_result(harness, text="Two."))
+    assert [call.args[0] for call in harness.insertion.call_args_list] == ["One. ", "Two. "]
+
+
+def test_hands_free_ignores_silence_and_ends_itself_after_the_idle_limit(harness):
+    controller = harness.build()
+    controller.settings = replace(controller.settings, handsfree_idle_seconds=10)
+    lock_hands_free(controller)
+    recorder = harness.recorders[-1]
+    recorder.speech_seconds, recorder.silence_seconds, recorder.elapsed = 0.0, 5.0, 5.0
+    controller.tick()
+    assert recorder.segments_taken == 0  # short silence: just keep listening
+    for _ in range(10):                  # ten one-second silent stretches, each discarded untranscribed
+        recorder.speech_seconds, recorder.silence_seconds, recorder.elapsed = 0.0, 9.0, 9.0
+        controller.tick()
+        if controller.session.state != State.RECORDING:
+            break
+    assert controller.session.state == State.READY and not controller._locked
+    assert harness.engine.submissions == [] and "silence" in controller.window.status.text()
+    controller.notice.assert_called()
+
+
+def test_long_speech_without_a_pause_is_cut_at_the_segment_limit(harness):
+    controller = harness.build()
+    lock_hands_free(controller)
+    recorder = harness.recorders[-1]
+    recorder.speech_seconds, recorder.silence_seconds, recorder.elapsed = 26.0, 0.0, 26.5
+    controller.tick()
+    assert recorder.segments_taken == 1 and len(harness.engine.submissions) == 1
+
+
+def test_escape_in_hands_free_drops_waiting_and_in_flight_utterances(harness):
+    controller = harness.build()
+    lock_hands_free(controller)
+    recorder = harness.recorders[-1]
+    for _ in range(2):
+        pause_after_speech(recorder)
+        controller.tick()
+    late = segment_result(harness, text="Do not type this.")
+    controller.cancel()
+    assert controller.session.state == State.READY and not controller._segments
+    controller.handle_event(late)
+    harness.insertion.assert_not_called()
+    assert controller.history.entries == [] and len(harness.engine.submissions) == 1
+
+
+def test_hands_free_never_presses_enter(harness, monkeypatch):
+    sent = []
+    monkeypatch.setattr(app_module, "send_keys", lambda target, keys: sent.append(keys))
+    controller = harness.build()
+    controller.settings = replace(controller.settings, auto_submit="enter")
+    lock_hands_free(controller)
+    pause_after_speech(harness.recorders[-1])
+    controller.tick()
+    controller.handle_event(segment_result(harness))
+    assert harness.insertion.call_count == 1 and sent == []
+
+
+def test_hands_free_keeps_text_when_no_field_was_focused(harness):
+    controller = harness.build()
+    lock_hands_free(controller)
+    harness.capture.side_effect = NativeError("No focused text field")
+    pause_after_speech(harness.recorders[-1])
+    controller.tick()
+    controller.handle_event(segment_result(harness, text="Kept for you."))
+    harness.insertion.assert_not_called()
+    assert controller.history.entries[0].note == "hands-free; not inserted"
+    assert controller.window.transcript.toPlainText() == "Kept for you."
+
+
+def test_engine_failure_keeps_hands_free_utterances_in_history(harness):
+    controller = harness.build()
+    lock_hands_free(controller)
+    recorder = harness.recorders[-1]
+    for _ in range(2):
+        pause_after_speech(recorder)
+        controller.tick()
+    request_id = harness.engine.submissions[0][0]
+    controller.handle_event({"kind": "error", "request_id": request_id, "message": "Speech engine timed out."})
+    notes = [entry.note for entry in controller.history.entries]
+    assert notes.count("not transcribed: Speech engine timed out.") >= 2
+    assert controller.session.state == State.ERROR and not controller._segments
+    harness.insertion.assert_not_called()
+
+
+def test_dictation_right_after_hands_free_waits_for_the_last_utterance(harness):
+    controller = harness.build()
+    lock_hands_free(controller)
+    press(controller)                      # finish: the final utterance is submitted
+    assert len(harness.engine.submissions) == 1
+    press(controller)                      # an ordinary hold-to-talk dictation straight away
+    release(controller, 1.0)
+    assert controller.session.state == State.PROCESSING and len(harness.engine.submissions) == 1
+    controller.handle_event(segment_result(harness, 0, text="Last hands-free words."))
+    assert len(harness.engine.submissions) == 2   # now the held dictation goes in
+    controller.handle_event(result(harness.engine.submissions[1][0], "Typed after."))
+    assert [call.args[0] for call in harness.insertion.call_args_list] == ["Last hands-free words. ", "Typed after. "]
+
+
+# Overlay states, the home card and the redesigned Settings page ---------------------------
+
+def test_overlay_goes_from_listening_to_writing_to_an_inserted_tick(harness):
+    controller = harness.build()
+    press(controller)
+    pill = controller.indicator
+    assert pill.state == "listening" and pill.label.text() == "Listening" and not pill.chip.isVisibleTo(pill)
+    release(controller, 1.0)
+    assert pill.state == "working" and pill.label.text() == "Writing…"
+    controller.handle_event(result(controller.session.request_id))
+    assert pill.state == "done" and pill.label.text() == "Inserted" and pill.temporary
+    pill._expire()  # the tick's time is up
+    assert not pill.isVisible() and not pill.temporary
+
+
+@pytest.mark.parametrize("outcome", ["no_speech", "microphone_test", "insertion_failed"])
+def test_overlay_shows_no_tick_when_nothing_was_inserted(harness, outcome):
+    controller = harness.build()
+    if outcome == "insertion_failed":
+        harness.insertion.side_effect = NativeError("No focused field")
+    request_id = begin_processing(controller, preview=outcome == "microphone_test")
+    controller.handle_event(result(request_id, text="" if outcome == "no_speech" else "Hello."))
+    pill = controller.indicator
+    assert pill.state != "done"
+    if outcome == "insertion_failed":  # says so, and how to get the text
+        assert pill.state == "problem" and pill.temporary and "Not inserted" in pill.label.text()
+    else:
+        assert not pill.isVisible()
+
+
+def test_two_languages_show_a_badge_and_then_the_language_that_was_written(harness):
+    controller = harness.build()
+    controller.settings = replace(controller.settings, language=None, spoken_languages=["en", "de"])
+    press(controller)
+    pill = controller.indicator
+    assert pill.chip.text() == "EN · DE" and pill.chip.isVisibleTo(pill)
+    release(controller, 1.0)
+    controller.handle_event({**result(controller.session.request_id, "Guten Morgen."), "language": "de"})
+    assert pill.state == "done" and pill.chip.text() == "DE"
+
+
+def test_hands_free_overlay_names_the_key_and_survives_each_utterance(harness):
+    controller = harness.build()
+    controller.settings = replace(controller.settings, language=None, spoken_languages=["en", "de"])
+    lock_hands_free(controller)
+    pill = controller.indicator
+    assert pill.state == "handsfree" and "Right Ctrl to finish" in pill.label.text()
+    recorder = harness.recorders[-1]
+    pause_after_speech(recorder)
+    controller.tick()
+    controller.handle_event({**segment_result(harness, text="Erster Satz."), "language": "de"})
+    assert pill.isVisible() and pill.state == "handsfree" and pill.chip.text() == "DE"
+    controller.tick()
+    assert "Hands-free" in pill.label.text()
+
+
+def test_ending_hands_free_keeps_the_overlay_until_the_last_words_are_in(harness):
+    controller = harness.build()
+    lock_hands_free(controller)
+    press(controller)  # finish: the last utterance is still to be written
+    pill = controller.indicator
+    assert controller.session.state == State.READY and pill.state == "working" and pill.isVisible()
+    controller.handle_event(segment_result(harness, text="Last words."))
+    assert pill.state == "done" and pill.temporary
+    pill._expire()
+    assert not pill.isVisible()
+
+
+def test_ending_hands_free_with_nothing_said_hides_the_overlay(harness):
+    controller = harness.build()
+    lock_hands_free(controller)
+    harness.recorders[-1].speech_seconds = 0.0
+    press(controller)
+    assert harness.engine.submissions == [] and not controller.indicator.isVisible()
+
+
+def test_home_card_shows_the_last_dictation_not_the_selected_history_row(harness):
+    controller = harness.build()
+    for text in ("First dictation.", "Second dictation."):
+        controller.handle_event(result(begin_processing(controller), text))
+    window = controller.window
+    assert window.last_text.text() == "Second dictation."
+    window.history_list.setCurrentRow(1)  # look at the older one
+    assert window.transcript.toPlainText() == "First dictation."
+    assert window.last_text.text() == "Second dictation."
+    controller.clear()
+    assert window.last_text.text() == window.LAST_EMPTY
+
+
+def test_cancel_and_retry_buttons_are_only_on_screen_when_they_apply(harness):
+    controller = harness.build()
+    window = controller.window
+    assert window.cancel_button.isHidden() and window.retry_button.isHidden()
+    press(controller)
+    assert not window.cancel_button.isHidden() and window.retry_button.isHidden()
+    controller.cancel()
+    controller.handle_event({"kind": "error", "request_id": None, "message": "Speech engine stopped."})
+    assert window.cancel_button.isHidden() and not window.retry_button.isHidden()
+
+
+def test_tray_icon_and_windows_follow_the_chosen_theme(harness):
+    from whistle_dictation.theme import DARK, LIGHT, stylesheet
+
+    controller = harness.build()
+    controller._apply_settings(replace(controller.settings, theme="light"))
+    assert controller.palette is LIGHT and harness.qt.styleSheet() == stylesheet(LIGHT)
+    assert set(controller._tray_icons) <= {LIGHT.accent, LIGHT.danger, DARK.accent, DARK.danger}
+    controller._apply_settings(replace(controller.settings, theme="dark"))
+    assert controller.palette is DARK and harness.qt.styleSheet() == stylesheet(DARK)
+
+
+def open_settings(harness, monkeypatch, tmp_path, settings=None):
+    from whistle_dictation import ui
+
+    monkeypatch.setattr(ui, "input_devices", lambda: [])
+    return ui, ui.SettingsDialog(settings or Settings(), root=tmp_path / "empty")
+
+
+def test_settings_languages_are_ticked_and_several_mean_automatic(harness, monkeypatch, tmp_path):
+    _, dialog = open_settings(harness, monkeypatch, tmp_path)
+    try:
+        assert [code for code, box in dialog.language_boxes.items() if box.isChecked()] == ["en"]
+        assert "written as English" in dialog.language_note.text()
+        dialog.language_boxes["de"].setChecked(True)
+        assert "English or German" in dialog.language_note.text()
+        saved = dialog.collect()
+        assert saved.language is None and saved.spoken_languages == ["en", "de"]
+        dialog.language_boxes["en"].setChecked(False)
+        saved = dialog.collect()
+        assert saved.language == "de" and saved.spoken_languages == ["de"]
+        dialog.recognizer.setCurrentIndex(dialog.recognizer.findData("parakeet_en"))
+        assert "English only" in dialog.language_note.text() and dialog.language_note.objectName() == "warning"
+        dialog.language_boxes["de"].setChecked(False)
+        assert dialog.language_note.objectName() == "danger"
+        with pytest.raises(ValueError, match="at least one language"):
+            dialog.collect()
+    finally:
+        dialog.deleteLater()
+
+
+def test_settings_reopen_with_the_saved_languages_hands_free_and_theme(harness, monkeypatch, tmp_path):
+    stored = replace(Settings(), language=None, spoken_languages=["de", "en"], handsfree_pause_ms=1400,
+                     handsfree_idle_seconds=0, theme="light", overlay="caret")
+    _, dialog = open_settings(harness, monkeypatch, tmp_path, stored)
+    try:
+        saved = dialog.collect()
+        assert saved.language is None and sorted(saved.spoken_languages) == ["de", "en"]
+        assert (saved.handsfree_pause_ms, saved.handsfree_idle_seconds, saved.theme, saved.overlay) == (
+            1400, 0, "light", "caret")
+        dialog.handsfree_pause.setCurrentIndex(dialog.handsfree_pause.findData(600))
+        dialog.handsfree_idle.setCurrentIndex(dialog.handsfree_idle.findData(120))
+        dialog.theme.setCurrentIndex(dialog.theme.findData("dark"))
+        saved = dialog.collect()
+        assert (saved.handsfree_pause_ms, saved.handsfree_idle_seconds, saved.theme) == (600, 120, "dark")
+    finally:
+        dialog.deleteLater()
+
+
+def test_settings_keep_a_hand_written_hands_free_value(harness, monkeypatch, tmp_path):
+    stored = replace(Settings(), handsfree_pause_ms=1100, handsfree_idle_seconds=45)
+    _, dialog = open_settings(harness, monkeypatch, tmp_path, stored)
+    try:
+        saved = dialog.collect()
+        assert (saved.handsfree_pause_ms, saved.handsfree_idle_seconds) == (1100, 45)
+    finally:
+        dialog.deleteLater()
+
+
+@pytest.mark.parametrize("vkey, expected, style", [
+    (0xA3, "RightCtrl", "muted"),      # a usable key replaces the shortcut
+    (0x14, "CapsLock", "muted"),
+    (0x41, "F9", "danger"),            # the letter A cannot be a one-key shortcut
+    (0x1B, "F9", "muted"),             # Escape keeps the current key
+    (None, "F9", "muted"),             # nothing pressed in time
+])
+def test_settings_capture_a_key_by_pressing_it(harness, monkeypatch, tmp_path, vkey, expected, style):
+    ui, dialog = open_settings(harness, monkeypatch, tmp_path, replace(Settings(), hotkey="F9"))
+    try:
+        dialog._capturing = True
+        dialog._key_captured(vkey)
+        assert dialog.hotkey.text() == expected and dialog.key_note.objectName() == style
+        assert dialog.capture_button.isEnabled() and not dialog._capturing
+    finally:
+        dialog.deleteLater()
+
+
+def test_settings_capture_runs_off_the_ui_thread_and_reports_back(harness, monkeypatch, tmp_path):
+    import threading
+    import time as real_time
+
+    ui, dialog = open_settings(harness, monkeypatch, tmp_path, replace(Settings(), hotkey="F9"))
+    seen = {}
+
+    def fake_capture(timeout):
+        seen["thread"], seen["timeout"] = threading.current_thread().name, timeout
+        return 0x13  # Pause
+
+    monkeypatch.setattr(ui, "capture_key", fake_capture)
+    try:
+        dialog._start_capture()
+        assert not dialog.capture_button.isEnabled() and dialog.key_note.objectName() == "warning"
+        dialog._start_capture()  # a second click while waiting does nothing
+        deadline = real_time.monotonic() + 5
+        while dialog.hotkey.text() != "Pause" and real_time.monotonic() < deadline:
+            harness.qt.processEvents()
+            real_time.sleep(0.01)
+        assert dialog.hotkey.text() == "Pause" and dialog.capture_button.isEnabled()
+        assert seen == {"thread": "whistle-key-capture-wait", "timeout": dialog.CAPTURE_SECONDS}
+    finally:
+        dialog.deleteLater()
+
+
+# Delivery methods and the write-again shortcut ------------------------------------------------
+
+@pytest.mark.parametrize("method", ["paste", "paste_ctrl_shift_v", "paste_shift_insert"])
+def test_paste_methods_use_their_own_keystroke_and_restore_the_clipboard(harness, monkeypatch, method):
+    from whistle_dictation.clipboard import PASTE_KEYS
+
+    calls, restored = [], []
+    monkeypatch.setattr(app_module, "paste_text",
+                        lambda text, target, keys=None: calls.append((text, target, keys)) or (lambda: restored.append(1)))
+    controller = harness.build()
+    controller.settings = replace(controller.settings, insert_method=method)
+    controller.handle_event(result(begin_processing(controller)))
+    assert calls == [("Hello world. ", harness.target, PASTE_KEYS[method])]
+    harness.insertion.assert_not_called()
+    controller.shutdown()  # pending clipboard restores run before exit
+    assert restored == [1]
+
+
+def test_paste_keystrokes_are_what_they_say():
+    from whistle_dictation import clipboard as clip
+
+    names = {clip.VK_CONTROL: "Ctrl", clip.VK_SHIFT: "Shift", clip.VK_V: "V", clip.VK_INSERT: "Insert"}
+    pressed = {method: [names[key] for key, flags in keys if not flags & clip.KEYEVENTF_KEYUP]
+               for method, keys in clip.PASTE_KEYS.items()}
+    assert pressed == {"paste": ["Ctrl", "V"], "paste_ctrl_shift_v": ["Ctrl", "Shift", "V"],
+                       "paste_shift_insert": ["Shift", "Insert"]}
+    for keys in clip.PASTE_KEYS.values():  # every key that goes down comes up again
+        down = [key for key, flags in keys if not flags & clip.KEYEVENTF_KEYUP]
+        up = [key for key, flags in keys if flags & clip.KEYEVENTF_KEYUP]
+        assert sorted(down) == sorted(up)
+    insert_flags = [flags for key, flags in clip.PASTE_KEYS["paste_shift_insert"] if key == clip.VK_INSERT]
+    assert all(flags & clip.KEYEVENTF_EXTENDEDKEY for flags in insert_flags)
+
+
+def test_copy_only_puts_the_text_on_the_clipboard_and_never_types(harness):
+    controller = harness.build()
+    controller.settings = replace(controller.settings, insert_method="copy", auto_submit="enter")
+    keys = Mock()
+    harness.monkeypatch.setattr(app_module, "send_keys", keys)
+    controller.handle_event(result(begin_processing(controller)))
+    harness.insertion.assert_not_called()
+    keys.assert_not_called()  # nothing was inserted, so Enter is not pressed either
+    assert harness.qt.clipboard().text() == "Hello world. "
+    assert "Ctrl+V" in controller.window.status.text() and "Copied" in controller.indicator.label.text()
+    assert controller.history.entries[0].note == "copied"
+    harness.qt.clipboard().clear()
+
+
+def test_write_again_shortcut_is_registered_and_follows_the_settings(harness):
+    controller = harness.build()
+    listener = controller.paste_last_hotkey
+    assert listener.spec == "Alt+Shift+Z" and listener.started and listener.options == {"identifier": 5}
+    controller.paste_last()  # nothing dictated yet: nothing happens
+    harness.insertion.assert_not_called()
+    controller.handle_event(result(begin_processing(controller), "Send this."))
+    harness.insertion.reset_mock()
+    listener.on_trigger()
+    harness.qt.processEvents()
+    harness.insertion.assert_called_once_with("Send this.", harness.target)
+    controller._apply_settings(replace(controller.settings, paste_last_hotkey="Ctrl+Alt+L"))
+    assert not listener.started and controller.paste_last_hotkey.spec == "Ctrl+Alt+L"
+    controller._apply_settings(replace(controller.settings, paste_last_hotkey=""))
+    assert controller.paste_last_hotkey is None
+    controller.shutdown()
+
+
+def test_write_again_does_nothing_while_dictating_and_reports_failures(harness):
+    controller = harness.build()
+    controller.handle_event(result(begin_processing(controller), "Earlier text."))
+    harness.insertion.reset_mock()
+    press(controller)
+    controller.paste_last()
+    harness.insertion.assert_not_called()
+    controller.cancel()
+    harness.insertion.side_effect = NativeError("The active window changed")
+    controller.paste_last()
+    assert "could not be written" in controller.window.status.text()
+
+
+def test_a_taken_write_again_shortcut_never_blocks_start_up(harness):
+    harness.hotkey_state.error = NativeError("already registered")
+    controller = harness.build()
+    assert controller.paste_last_hotkey is None
+
+
+def test_hands_free_utterance_without_a_field_at_the_pause_lands_where_the_cursor_is_later(harness):
+    controller = harness.build()
+    lock_hands_free(controller)
+    harness.capture.side_effect = NativeError("No focused field")
+    pause_after_speech(harness.recorders[-1])
+    controller.tick()
+    assert controller._segment_inflight["target"] == app_module.LATER
+    harness.capture.side_effect = None
+    controller.handle_event(segment_result(harness, text="Found a field."))
+    harness.insertion.assert_called_once_with("Found a field. ", harness.target)
+
+
+def test_settings_offer_every_delivery_method_and_the_write_again_shortcut(harness, monkeypatch, tmp_path):
+    _, dialog = open_settings(harness, monkeypatch, tmp_path)
+    try:
+        methods = [dialog.insert_method.itemData(i) for i in range(dialog.insert_method.count())]
+        assert methods == ["type", "paste", "paste_ctrl_shift_v", "paste_shift_insert", "copy"]
+        assert dialog.paste_last.text() == "Alt+Shift+Z"
+        dialog.insert_method.setCurrentIndex(dialog.insert_method.findData("paste_shift_insert"))
+        dialog.paste_last.setText("ctrl+alt+l")
+        saved = dialog.collect()
+        assert (saved.insert_method, saved.paste_last_hotkey) == ("paste_shift_insert", "Ctrl+Alt+L")
+        dialog.paste_last.setText("   ")
+        assert dialog.collect().paste_last_hotkey == ""
+        dialog.paste_last.setText("RightCtrl")  # the dictation key itself
+        with pytest.raises(Exception, match="must differ"):
+            dialog.collect()
+    finally:
+        dialog.deleteLater()
+
+
+# Statistics, the first-run guide and the quick check ----------------------------------------
+
+def test_statistics_count_dictations_but_not_microphone_tests_and_hold_no_text(harness):
+    controller = harness.build()
+    controller.handle_event(result(begin_processing(controller), "Four words right here."))
+    controller.handle_event(result(begin_processing(controller, preview=True), "A microphone test only."))
+    assert controller.stats.words_total == 4 and controller.stats.dictations == 1
+    assert controller.window.stat_values["total"].text() == "4"
+    saved = controller.stats_path.read_text(encoding="utf-8")
+    assert '"words_total": 4' in saved and "Four" not in saved
+    lock_hands_free(controller)
+    pause_after_speech(harness.recorders[-1])
+    controller.tick()
+    controller.handle_event(segment_result(harness, text="Two more."))
+    assert controller.stats.words_total == 6
+
+
+def test_statistics_are_loaded_at_start_and_a_write_failure_is_not_fatal(harness, tmp_path):
+    (tmp_path / "data").mkdir(exist_ok=True)
+    (tmp_path / "data" / "stats.json").write_text(
+        '{"words_total": 1200, "seconds_total": 480.0, "dictations": 40, "day": "2000-01-01", "words_today": 7}',
+        encoding="utf-8")
+    controller = harness.build()
+    values = controller.window.stat_values
+    assert (values["total"].text(), values["today"].text(), values["wpm"].text()) == ("1,200", "0", "150")
+    harness.monkeypatch.setattr(controller.stats, "save", Mock(side_effect=OSError("disk full")))
+    controller.handle_event(result(begin_processing(controller)))
+    harness.insertion.assert_called_once()  # the dictation itself is unaffected
+
+
+def test_first_run_shows_the_guide_until_done_and_remembers_it(harness):
+    controller = harness.build()
+    window = controller.window
+    assert window.onboarding and window.welcome_key.text() == "Right Ctrl"
+    assert [code for code, box in window.welcome_languages.items() if box.isChecked()] == ["en"]
+    window.welcome_languages["de"].click()
+    assert controller.settings.language is None and controller.settings.spoken_languages == ["en", "de"]
+    assert "English + German" in window.shortcut.text()
+    window.welcome_languages["en"].click()
+    assert (controller.settings.language, controller.settings.spoken_languages) == ("de", ["de"])
+    window.welcome_languages["de"].click()  # the last language cannot be unticked
+    assert window.welcome_languages["de"].isChecked() and controller.settings.spoken_languages == ["de"]
+    window.welcome_done.click()
+    assert not window.onboarding and controller.settings.onboarded
+    assert app_module.load_settings(controller.settings_path).onboarded
+    again = harness.build()
+    assert not again.window.onboarding
+
+
+def test_guide_buttons_open_settings_and_the_quick_check(harness):
+    controller = harness.build()
+    opened = []
+    dialog = SimpleNamespace(exec=lambda: opened.append("settings") or 0, result_settings=None)
+    harness.monkeypatch.setattr(app_module, "SettingsDialog", Mock(return_value=dialog))
+    harness.monkeypatch.setattr(app_module, "SelfTestDialog", Mock(
+        return_value=SimpleNamespace(exec=lambda: opened.append("check"), key_event=lambda *a: None)))
+    controller.window.welcome_change.click()
+    controller.window.welcome_check.click()
+    assert opened == ["settings", "check"]
+
+
+def test_quick_check_listens_to_the_key_instead_of_recording(harness):
+    controller = harness.build()
+    events = []
+
+    def run_dialog():
+        press(controller)
+        release(controller, 0.25)
+        controller._shortcut_aborted()
+        assert controller.session.state == State.READY and not harness.recorders
+        return 0
+
+    fake = SimpleNamespace(exec=run_dialog, key_event=lambda kind, held=0.0: events.append((kind, held)))
+    factory = Mock(return_value=fake)
+    harness.monkeypatch.setattr(app_module, "SelfTestDialog", factory)
+    controller.self_test()
+    assert events == [("down", 0.0), ("up", 0.25), ("abort", 0.0)]
+    assert factory.call_args.kwargs["engine_ready"] is True and controller._key_probe is None
+    press(controller)  # afterwards the key dictates again
+    assert controller.session.state == State.RECORDING
+    controller.self_test()  # not while dictating
+    assert factory.call_count == 1
+
+
+class CheckRecorder:
+    def __init__(self, loudest=0.1, error=None, **_options):
+        self.level, self.loudest, self.error, self.closed = loudest, loudest, error, 0
+
+    def start(self):
+        if self.error:
+            raise self.error
+
+    def close(self):
+        self.closed += 1
+
+
+def build_check(harness, **options):
+    from whistle_dictation import ui
+
+    recorders = []
+
+    def factory(**kwargs):
+        recorder = CheckRecorder(options.get("loudest", 0.1), options.get("mic_error"))
+        recorders.append(recorder)
+        return recorder
+
+    dialog = ui.SelfTestDialog(Settings(), recorder_factory=factory, engine_ready=options.get("ready", True),
+                               engine_label="Test model", capture=options.get("capture", lambda: "target"),
+                               type_text=options.get("type_text"), paste=options.get("paste"), step_ms=1)
+    return dialog, recorders
+
+
+def spin(harness, condition, seconds=5.0):
+    import time as real_time
+
+    deadline = real_time.monotonic() + seconds
+    while not condition() and real_time.monotonic() < deadline:
+        harness.qt.processEvents()
+        real_time.sleep(0.005)
+    assert condition()
+
+
+def test_quick_check_reports_engine_and_key(harness):
+    dialog, _ = build_check(harness, ready=False)
+    try:
+        assert dialog.results["engine"][0] == "warn" and dialog.results["key"][0] == "wait"
+        dialog.key_event("up", 0.2)  # a release with no press before it means nothing
+        assert dialog.results["key"][0] == "wait"
+        dialog.key_event("down")
+        assert dialog.results["key"][0] == "run"
+        dialog.key_event("up", 0.31)
+        assert dialog.results["key"] == ("ok", "Windows delivered the press and the release (held 0.31 s).")
+        report = dialog.report()
+        assert "key: ok" in report and "RightCtrl" in report and "engine: warn" in report
+    finally:
+        dialog.deleteLater()
+
+
+@pytest.mark.parametrize("loudest, state", [(0.1, "ok"), (0.008, "warn"), (0.0005, "fail"), (0.0, "fail")])
+def test_quick_check_grades_the_microphone_and_discards_the_audio(harness, loudest, state):
+    dialog, recorders = build_check(harness, loudest=loudest)
+    try:
+        dialog.LISTEN_MS = 100
+        dialog.listen()
+        dialog.listen()  # a second click while listening opens nothing new
+        assert len(recorders) == 1 and not dialog.listen_button.isEnabled()
+        spin(harness, lambda: dialog.results["microphone"][0] != "run")
+        assert dialog.results["microphone"][0] == state
+        assert recorders[0].closed == 1 and dialog.listen_button.isEnabled()
+    finally:
+        dialog.deleteLater()
+
+
+def test_quick_check_reports_a_microphone_that_cannot_be_opened(harness):
+    dialog, recorders = build_check(harness, mic_error=OSError("device in use"))
+    try:
+        dialog.listen()
+        assert dialog.results["microphone"][0] == "fail" and "device in use" in dialog.results["microphone"][1]
+        assert recorders[0].closed == 1
+    finally:
+        dialog.deleteLater()
+
+
+def test_quick_check_types_and_pastes_into_its_own_box_and_checks_the_clipboard(harness):
+    harness.qt.clipboard().setText("what I copied earlier")
+    box = {}
+    restored = []
+
+    def type_text(text, target):
+        box["dialog"].scratch.setText(text)
+
+    def paste(text, target):
+        harness.qt.clipboard().setText(text)
+        box["dialog"].scratch.setText(text)
+        return lambda: (restored.append(1), harness.qt.clipboard().setText("what I copied earlier"))
+
+    dialog, _ = build_check(harness, type_text=type_text, paste=paste)
+    box["dialog"] = dialog
+    try:
+        dialog.test_writing()
+        assert not dialog.write_button.isEnabled()
+        spin(harness, lambda: dialog.results["writing"][0] != "run")
+        state, detail = dialog.results["writing"]
+        assert state == "ok" and detail == "Typing ✓  ·  Pasting ✓  ·  Clipboard put back ✓"
+        assert restored == [1] and dialog.scratch.text() == "" and dialog.write_button.isEnabled()
+        assert harness.qt.clipboard().text() == "what I copied earlier"
+    finally:
+        dialog.deleteLater()
+        harness.qt.clipboard().clear()
+
+
+@pytest.mark.parametrize("typing_works, pasting_works, state, advice", [
+    (True, False, "warn", "Use typing"), (False, True, "warn", "Use pasting"), (False, False, "fail", "blocked")])
+def test_quick_check_says_which_way_of_writing_works(harness, typing_works, pasting_works, state, advice):
+    box = {}
+
+    def type_text(text, target):
+        if typing_works:
+            box["dialog"].scratch.setText(text)
+
+    def paste(text, target):
+        if not pasting_works:
+            raise NativeError("Windows rejected the keystroke")
+        box["dialog"].scratch.setText(text)
+        return lambda: None
+
+    dialog, _ = build_check(harness, type_text=type_text, paste=paste)
+    box["dialog"] = dialog
+    try:
+        dialog.test_writing()
+        spin(harness, lambda: dialog.results["writing"][0] != "run")
+        assert dialog.results["writing"][0] == state and advice in dialog.results["writing"][1]
+    finally:
+        dialog.deleteLater()
+
+
+def test_quick_check_survives_a_window_that_cannot_be_targeted(harness):
+    def capture():
+        raise NativeError("Select a text field before starting dictation.")
+
+    dialog, _ = build_check(harness, capture=capture)
+    try:
+        dialog.test_writing()
+        spin(harness, lambda: dialog.results["writing"][0] != "run")
+        assert dialog.results["writing"][0] == "fail"
+    finally:
+        dialog.deleteLater()
+
+
+def test_overlay_sits_beside_the_text_cursor_only_when_windows_reports_one(harness):
+    controller = harness.build()
+    screen = harness.qt.primaryScreen()
+    area, ratio = screen.geometry(), screen.devicePixelRatio()
+    caret = Mock(return_value=None)
+    harness.monkeypatch.setattr(app_module, "caret_position", caret)
+    assert controller._caret_anchor() is None and not caret.called  # overlay is at the bottom: not asked
+    controller.indicator.position = "caret"
+    assert controller._caret_anchor() is None  # asked, but this application reports no caret
+    caret.return_value = (area.left() + int(200 * ratio), area.top() + int(100 * ratio), area.top() + int(120 * ratio))
+    anchor = controller._caret_anchor()
+    assert (anchor.x(), anchor.y()) == (area.left() + 200, area.top() + 120)
+    caret.return_value = (10_000_000, 0, 20)  # outside every screen
+    assert controller._caret_anchor() is None
+    caret.return_value = (area.left() + int(200 * ratio), area.top() + int(100 * ratio), area.top() + int(120 * ratio))
+    press(controller)
+    pill = controller.indicator
+    assert pill.isVisible() and pill.x() >= area.left() + 200 and pill.y() > area.top() + 120
+
+
+def test_plate_and_key_on_screen_follow_a_dictation(harness):
+    controller = harness.build()
+    plate, keycap = controller.window.plate, controller.window.keycap
+    assert plate.state == "idle" and not keycap.pressed
+    press(controller)
+    assert plate.state == "listening" and keycap.pressed
+    harness.recorders[-1].level = 0.1
+    controller.tick()
+    assert plate._level == pytest.approx(controller.indicator.meter.scale(0.1)) and plate._level > 0.5
+    release(controller, 1.0)
+    assert plate.state == "working" and not keycap.pressed
+    controller.handle_event(result(controller.session.request_id, "Hello world."))
+    assert plate.state == "done"
+    controller.indicator.hide()  # the tick has had its moment
+    assert plate.state == "idle"
+
+
+def test_plate_shows_hands_free_and_a_failed_insertion(harness):
+    controller = harness.build()
+    plate = controller.window.plate
+    lock_hands_free(controller)
+    assert plate.state == "handsfree" and controller.indicator.state == "handsfree"
+    controller.cancel()
+    assert plate.state == "idle"
+    harness.insertion.side_effect = NativeError("focus changed")
+    finish_dictation(harness, controller, "Lost words.")
+    assert plate.state == "problem" and controller.indicator.state == "problem"
+
+
+def test_plate_keeps_showing_the_dictation_when_the_model_finishes_loading(harness):
+    controller = harness.build(ready=False)
+    plate = controller.window.plate
+    assert plate.state == "loading"
+    press(controller)
+    assert plate.state == "listening"
+    controller.set_status("Still loading in the background.")  # any status line while the pill is up
+    assert plate.state == "listening"
+    controller.handle_event({"kind": "ready"})
+    assert plate.state == "listening" and controller.session.state == State.RECORDING
+    release(controller, 1.0)
+    assert plate.state == "working"
+
+
+def test_plate_waits_with_the_pill_for_a_model_that_is_still_loading(harness):
+    controller = harness.build(ready=False)
+    plate = controller.window.plate
+    press(controller)
+    release(controller, 1.0)  # recorded before the model was ready: the text comes once it is
+    assert controller.session.state == State.PROCESSING and plate.state == "working"
+    controller.handle_event({"kind": "ready"})
+    assert plate.state == "working"
+    controller.handle_event(result(controller.session.request_id, "Early words."))
+    assert plate.state == "done"
+
+
+def test_plate_goes_back_to_loading_when_a_message_ends_before_the_model_is_ready(harness):
+    controller = harness.build(ready=False)
+    plate = controller.window.plate
+    controller.indicator.display("Not inserted", controller._screen(), state="problem", hide_after_ms=4500)
+    assert plate.state == "problem"
+    controller.set_status("Loading the speech model…")  # the status line does not overrule the pill
+    assert plate.state == "problem"
+    controller.indicator.hide()
+    assert controller.session.state == State.LOADING and plate.state == "loading"
+    controller.handle_event({"kind": "ready"})
+    assert plate.state == "idle"
+
+
+def test_plate_shows_a_model_that_failed_to_load(harness):
+    controller = harness.build(ready=False)
+    controller.handle_event({"kind": "error", "request_id": None, "message": "Speech engine failed to start."})
+    assert controller.session.state == State.ERROR
+    assert controller.window.plate.state == "problem"
+
+
+def first_start_with_gpu_models(harness):
+    present = {"cohere_nano", "turbo_gpu", "turbo"}
+    harness.monkeypatch.setattr(app_module.models, "installed", lambda root, model_id: model_id in present)
+    harness.monkeypatch.setattr(app_module.models, "_GPUS", {
+        "gguf": [("Intel(R) Arc(TM) 140V GPU (16GB)", 19_293_264_568)], "openvino": [("Intel(R) Arc(TM) 140V GPU", 0)]})
+
+
+LOAD_FAILED = {"kind": "error", "request_id": None, "message": "Vulkan driver fault"}
+
+
+def saved_model(tmp_path):
+    path = tmp_path / "data" / "settings.json"
+    return app_module.load_settings(path).recognizer if path.exists() else None
+
+
+def test_first_start_falls_back_when_the_chosen_gpu_model_cannot_load(harness):
+    first_start_with_gpu_models(harness)
+    controller = harness.build(ready=False)
+    assert controller.engine.recognizer == "cohere_nano"
+    starts = harness.engine.start_calls
+    controller.handle_event({"kind": "error", "request_id": None, "message": "Vulkan driver fault"})
+    assert controller.engine.recognizer == controller.settings.recognizer == "turbo_gpu"
+    assert harness.engine.start_calls == starts + 1 and controller.session.state == State.LOADING
+    assert "could not start on this computer" in controller.window.status.text()
+    controller.handle_event({"kind": "error", "request_id": None, "message": "OpenVINO failed"})
+    assert controller.engine.recognizer == "turbo"
+    # A model without a GPU is the end of the line: its failure is shown as usual.
+    controller.handle_event({"kind": "error", "request_id": None, "message": "Whisper failed"})
+    assert controller.session.state == State.ERROR and controller.engine.recognizer == "turbo"
+
+
+def only_gpu_model_installed(harness):
+    present = {"cohere_nano", "turbo"}
+    harness.monkeypatch.setattr(app_module.models, "installed", lambda root, model_id: model_id in present)
+    harness.monkeypatch.setattr(app_module.models, "_GPUS", {"gguf": [("GPU", 0)], "openvino": []})
+
+
+def test_fallback_never_replaces_a_model_that_has_run(harness):
+    only_gpu_model_installed(harness)
+    controller = harness.build()  # it loaded once: a later failure is a real problem, not a wrong pick
+    controller.handle_event({"kind": "error", "request_id": None, "message": "Device lost"})
+    assert controller.session.state == State.ERROR and controller.engine.recognizer == "cohere_nano"
+    controller.retry()  # the reload after Retry is not a first start either
+    assert controller.session.state == State.LOADING
+    controller.handle_event({"kind": "error", "request_id": None, "message": "Device lost"})
+    assert controller.session.state == State.ERROR and controller.engine.recognizer == "cohere_nano"
+
+
+def test_fallback_never_replaces_a_saved_choice(harness, tmp_path):
+    only_gpu_model_installed(harness)
+    app_module.save_settings(tmp_path / "data" / "settings.json", Settings(recognizer="cohere_nano"))
+    controller = harness.build(ready=False)
+    controller.handle_event({"kind": "error", "request_id": None, "message": "Device lost"})
+    assert controller.session.state == State.ERROR and controller.engine.recognizer == "cohere_nano"
+
+
+def test_fallback_never_replaces_a_model_picked_while_loading(harness):
+    only_gpu_model_installed(harness)
+    controller = harness.build(ready=False)
+    controller._apply_settings(replace(controller.settings, recognizer="cohere"))
+    controller.handle_event({"kind": "error", "request_id": None, "message": "Device lost"})
+    assert controller.session.state == State.ERROR and controller.engine.recognizer == "cohere"
+
+
+def test_fallback_model_is_kept_once_it_runs(harness, tmp_path):
+    first_start_with_gpu_models(harness)
+    controller = harness.build(ready=False)
+    controller.handle_event(LOAD_FAILED)
+    assert saved_model(tmp_path) is None  # nothing is saved until the new model has started
+    controller.handle_event({"kind": "ready"})
+    assert saved_model(tmp_path) == "turbo_gpu"
+    assert harness.build(ready=False).engine.recognizer == "turbo_gpu"  # the next start skips the failed one
+
+
+def test_fallback_replaces_a_failed_pick_the_first_run_guide_saved(harness, tmp_path):
+    first_start_with_gpu_models(harness)
+    controller = harness.build(ready=False)
+    controller._languages_chosen(["en", "de"])  # saves settings while the GPU model still loads
+    assert saved_model(tmp_path) == "cohere_nano"
+    controller.handle_event(LOAD_FAILED)
+    assert saved_model(tmp_path) == "turbo_gpu" and controller.settings.spoken_languages == ["en", "de"]
+
+
+def test_settings_saved_unchanged_during_a_fallback_keep_the_new_model(harness, tmp_path):
+    first_start_with_gpu_models(harness)
+    controller = harness.build(ready=False)
+
+    def settings_dialog(settings, window, root):
+        def execute():
+            controller.handle_event(LOAD_FAILED)  # the model fails while the dialog is open
+            return 1
+
+        return SimpleNamespace(exec=execute, result_settings=replace(settings, trailing_space=False))
+
+    harness.monkeypatch.setattr(app_module, "SettingsDialog", settings_dialog)
+    starts = harness.engine.start_calls
+    controller.edit_settings()
+    assert controller.engine.recognizer == controller.settings.recognizer == saved_model(tmp_path) == "turbo_gpu"
+    assert harness.engine.start_calls == starts + 1 and not controller.settings.trailing_space
+    controller.handle_event({"kind": "error", "request_id": None, "message": "OpenVINO failed"})
+    assert controller.engine.recognizer == "turbo"  # still the automatic pick, so it can still move on
+
+
+def test_dictation_made_while_the_failed_model_loaded_is_written_by_the_new_one(harness):
+    first_start_with_gpu_models(harness)
+    controller = harness.build(ready=False)
+    press(controller)
+    release(controller, 1.0)
+    controller.handle_event(LOAD_FAILED)
+    assert controller.session.state == State.PROCESSING and harness.engine.submissions == []
+    controller.handle_event({"kind": "ready"})
+    assert len(harness.engine.submissions) == 1
+    request_id = harness.engine.submissions[0][0]
+    controller.handle_event(result(request_id, "Early words."))
+    harness.insertion.assert_called_once_with("Early words. ", harness.target)
+    assert controller.history.entries[0].model == "turbo_gpu"
+
+
+def test_an_automatic_pick_saved_before_it_ran_can_still_fall_back(harness, tmp_path):
+    first_start_with_gpu_models(harness)
+    first = harness.build(ready=False)
+    first.finish_onboarding()  # saves settings while the GPU model still loads
+    assert saved_model(tmp_path) == "cohere_nano"
+    first.shutdown()  # quit before the load finished
+    controller = harness.build(ready=False)
+    assert controller.engine.recognizer == "cohere_nano"
+    controller.handle_event(LOAD_FAILED)
+    assert controller.engine.recognizer == "turbo_gpu" and controller.session.state == State.LOADING
+    controller.handle_event({"kind": "ready"})
+    saved = app_module.load_settings(tmp_path / "data" / "settings.json")
+    assert saved.recognizer == "turbo_gpu" and not saved.automatic_model and saved.onboarded
+
+
+def test_saving_the_fallback_model_keeps_a_one_launch_shortcut_out_of_settings(harness, tmp_path):
+    first_start_with_gpu_models(harness)
+    controller = harness.build(ready=False, hotkey_override="Ctrl+Alt+Shift+F24")
+    controller.handle_event(LOAD_FAILED)
+    controller.handle_event({"kind": "ready"})
+    saved = app_module.load_settings(tmp_path / "data" / "settings.json")
+    assert saved.recognizer == "turbo_gpu" and saved.hotkey == Settings().hotkey
+
+
+def test_picking_the_model_now_running_in_settings_makes_it_the_users_choice(harness):
+    first_start_with_gpu_models(harness)
+    controller = harness.build(ready=False)
+
+    def settings_dialog(settings, window, root):
+        def execute():
+            controller.handle_event(LOAD_FAILED)  # Intel-GPU Whisper now loads instead
+            return 1
+
+        return SimpleNamespace(exec=execute, result_settings=replace(settings, recognizer="turbo_gpu"))
+
+    harness.monkeypatch.setattr(app_module, "SettingsDialog", settings_dialog)
+    controller.edit_settings()
+    assert controller.engine.recognizer == "turbo_gpu" and not controller.settings.automatic_model
+    controller.handle_event({"kind": "error", "request_id": None, "message": "OpenVINO failed"})
+    assert controller.session.state == State.ERROR and controller.engine.recognizer == "turbo_gpu"
+
+
+def test_choosing_the_loading_model_in_compare_models_makes_it_the_users_choice(harness, tmp_path):
+    first_start_with_gpu_models(harness)
+    controller = harness.build(ready=False, hotkey_override="Ctrl+Alt+Shift+F24")
+    dialog = SimpleNamespace(exec=lambda: 1, chosen_model="cohere_nano")
+    harness.monkeypatch.setattr(app_module, "VoiceCheckDialog", lambda *args, **kwargs: dialog)
+    starts = harness.engine.start_calls
+    controller.voice_check()
+    assert harness.engine.start_calls == starts  # already loading: no reload
+    assert not controller.settings.automatic_model and saved_model(tmp_path) == "cohere_nano"
+    assert app_module.load_settings(controller.settings_path).hotkey == Settings().hotkey  # not this launch's
+    controller.handle_event(LOAD_FAILED)
+    assert controller.session.state == State.ERROR and controller.engine.recognizer == "cohere_nano"
+
+
+def test_hands_free_speech_made_while_the_failed_model_loaded_is_labelled_with_the_new_one(harness):
+    first_start_with_gpu_models(harness)
+    controller = harness.build(ready=False)
+    lock_hands_free(controller)
+    pause_after_speech(harness.recorders[-1])
+    controller.tick()
+    assert len(controller._segments) == 1 and harness.engine.submissions == []
+    controller.handle_event(LOAD_FAILED)
+    controller.handle_event({"kind": "ready"})
+    assert len(harness.engine.submissions) == 1
+    controller.handle_event(segment_result(harness, text="First sentence."))
+    harness.insertion.assert_called_once_with("First sentence. ", harness.target)
+    assert controller.history.entries[0].model == "turbo_gpu"
+
+
+def test_an_automatic_pick_that_runs_becomes_the_saved_model(harness, tmp_path):
+    first_start_with_gpu_models(harness)
+    first = harness.build(ready=False)
+    first.finish_onboarding()  # saves settings while the GPU model still loads
+    first.handle_event({"kind": "ready"})
+    saved = app_module.load_settings(tmp_path / "data" / "settings.json")
+    assert saved.recognizer == "cohere_nano" and not saved.automatic_model
+    first.shutdown()
+    controller = harness.build(ready=False)  # a later start: the model has run here before
+    controller.handle_event(LOAD_FAILED)
+    assert controller.session.state == State.ERROR and controller.engine.recognizer == "cohere_nano"
+
+
+def test_a_gpu_model_the_app_picked_is_kept_once_it_has_run(harness, tmp_path):
+    first_start_with_gpu_models(harness)
+    first = harness.build()  # no settings were saved by hand, and the model ran
+    saved = app_module.load_settings(tmp_path / "data" / "settings.json")
+    assert saved.recognizer == "cohere_nano" and not saved.automatic_model
+    first.shutdown()
+    controller = harness.build(ready=False)
+    controller.handle_event(LOAD_FAILED)  # for example a game holds the graphics memory today
+    assert controller.session.state == State.ERROR and saved_model(tmp_path) == "cohere_nano"
+
+
+def test_a_cpu_model_the_app_picked_leaves_no_settings_file(harness):
+    controller = harness.build()  # nothing installed here: Whisper Turbo on the CPU, which never falls back
+    assert controller.settings.recognizer == "turbo" and not controller.settings_path.exists()
+
+
+def test_saved_settings_from_an_earlier_version_stay_as_they_are(harness, tmp_path):
+    path = tmp_path / "data" / "settings.json"
+    path.parent.mkdir()
+    path.write_text('{"recognizer": "cohere_nano", "onboarded": true}\n', encoding="utf-8")
+    first_start_with_gpu_models(harness)
+    controller = harness.build()
+    assert path.read_text(encoding="utf-8") == '{"recognizer": "cohere_nano", "onboarded": true}\n'
+
+    def settings_dialog(settings, window, root):
+        return SimpleNamespace(exec=lambda: 1, result_settings=replace(settings, trailing_space=False))
+
+    harness.monkeypatch.setattr(app_module, "SettingsDialog", settings_dialog)
+    controller.edit_settings()  # an ordinary save never makes the model replaceable
+    assert not controller.settings.automatic_model
+    assert not app_module.load_settings(path).automatic_model
+
+
+def test_a_fallback_whose_engine_cannot_start_shows_the_error_without_moving_on(harness, tmp_path):
+    first_start_with_gpu_models(harness)
+    controller = harness.build(ready=False)
+    controller.finish_onboarding()
+    harness.engine.start_error = RuntimeError("spawn failed")
+    controller.handle_event(LOAD_FAILED)
+    assert controller.session.state == State.ERROR and controller.engine.recognizer == "turbo_gpu"
+    assert saved_model(tmp_path) == "turbo_gpu" and "spawn failed" in controller.window.status.text()
+    harness.engine.start_error = None
+    controller.retry()
+    controller.handle_event({"kind": "ready"})
+    saved = app_module.load_settings(tmp_path / "data" / "settings.json")
+    assert saved.recognizer == "turbo_gpu" and not saved.automatic_model
+
+
+@pytest.mark.parametrize("event", ["ready", "failure"])
+def test_an_unreadable_settings_file_does_not_stop_the_model(harness, tmp_path, event):
+    first_start_with_gpu_models(harness)
+    controller = harness.build(ready=False)
+    controller.finish_onboarding()
+    path = tmp_path / "data" / "settings.json"
+    path.write_text("{not json", encoding="utf-8")
+    controller.handle_event({"kind": "ready"} if event == "ready" else LOAD_FAILED)
+    assert controller.session.state == (State.READY if event == "ready" else State.LOADING)
+    assert path.read_text(encoding="utf-8") == "{not json"

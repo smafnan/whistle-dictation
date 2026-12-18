@@ -1,8 +1,14 @@
 # Dictation accuracy upgrade
 
-Status: Whisper large-v3-turbo is the default recognizer in source settings, and
-Parakeet TDT 0.6B v3 is selectable as a faster CPU option. Neither is yet verified
-on the user's live audio, and Wispr Flow parity has not been established.
+Status: the settings default is still Whisper large-v3-turbo (`turbo`), but on first
+start, with no settings file yet, the app takes the first installed model this
+computer can run from a fixed order that starts with Cohere Transcribe 2 and Cohere
+Transcribe 2 Nano. Setup installs Nano where a GPU with a Vulkan driver is found, so
+a fresh install on an Intel Arc laptop starts with Nano; where the full Cohere
+Transcribe 2 is installed, it starts with that. Measurements on recorded clips are
+in [BENCHMARKS.md](BENCHMARKS.md). No model is yet verified on the user's live
+audio, and Wispr Flow parity has not been established. The sections below are the
+history of this work.
 
 ## Problem and current behavior
 
@@ -44,9 +50,9 @@ chooses for this purpose. Keep them in ignored local storage, not GitHub.
 ## Installed recognition backend
 
 The tested machine has 32 GB RAM, an Intel Core Ultra 7 258V CPU, and Intel Arc
-graphics. The app now defaults to Whisper Turbo on CPU with INT8; inference speed
-and personal-voice accuracy still need measurement. CUDA is not assumed for the
-Intel GPU.
+graphics. At this stage the app defaulted to Whisper Turbo on CPU with INT8;
+inference speed has since been measured on recorded clips, but personal-voice
+accuracy still needs measurement. CUDA is not assumed for the Intel GPU.
 
 The default uses faster-whisper CPU INT8 and a checksum-verified, revision-pinned
 CTranslate2 checkpoint. Whistle remains selectable in Settings. Compare accuracy,
@@ -230,5 +236,7 @@ punctuation, code symbols, or formatting, so also review those explicitly.
 - Exercise cancellation, provider/model failures, timeouts, and focus changes.
 - State what improved and what regressed; publish no parity claim without evidence.
 
-The source app defaults to Turbo; the packaged v0.1.0 release still contains only
-Whistle. A new portable release needs a Turbo-enabled executable and model files.
+The source settings still default to Turbo, but a first start picks the model as
+described in the status at the top; the packaged v0.1.0 release still contains only
+Whistle. A new portable release needs an executable built from the current source,
+together with its model files.

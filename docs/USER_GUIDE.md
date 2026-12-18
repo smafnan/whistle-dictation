@@ -1,6 +1,6 @@
 # User guide
 
-This guide covers Whistle Dictation `v0.4.0`. For installation, start with the
+This guide covers Whistle Dictation `v0.5.0`. For installation, start with the
 [repository README](../README.md). This release is an experimental Windows tray
 application; test your microphone and intended text fields before relying on it
 for daily use.
@@ -10,26 +10,66 @@ by default: typing (not pasting), no Enter key, no AI clean-up, history kept in
 memory only, the microphone opened only while you dictate, and no Windows startup
 entry. Each section below says how to turn a feature on and what it changes.
 
-## Start and check your microphone
+## Start and run the quick check
 
 Open `WhistleDictation.exe` in a portable installation, or `Run.cmd` in a source
 installation. You can start dictating as soon as the window appears; if the
 speech model is still loading, your recording is transcribed once it is ready.
 If the tray icon is hidden, look in the notification area's overflow menu.
 
-1. Click **Test microphone**.
-2. Speak a short, ordinary sentence and watch the level bars in the overlay.
-3. Click **Stop recording**, or press the configured shortcut again.
-4. Review the transcript. This preview never types into another application.
+### The plate of sand
 
-The overlay warns **very quiet** when the input stays below about -48 dBFS for
-two seconds, and **too loud** (red bars) when the signal clips. Fix those first:
-recognition cannot recover words the microphone did not capture. See
-[troubleshooting](TROUBLESHOOTING.md) for permission and device problems.
+The dark panel on the home page is a plate of sand. A pure tone makes sand on a
+vibrating plate settle along the lines that stand still, and that is what it
+shows.
+
+| What you do | What the sand does |
+| --- | --- |
+| Nothing | It rests in a figure and slowly draws a new one |
+| Hold your key and speak | It shakes with your voice; a pause lets it settle into a new figure |
+| Dictate hands-free | It turns from gold to ice blue |
+| Wait for the text | The figure travels sideways |
+| Move the pointer over it | The grains move out of the way and run back when it has passed |
+| Something goes wrong | The grains fall, tinted red, and the line on the plate says what happened; then they are thrown back into a figure |
+
+The key drawn in the headline goes down while you hold your real key. If you turn
+off **Animation effects** in Windows (Settings → Accessibility → Visual effects),
+the app shows the same states without animation: the sand stands in its figure,
+and only the level ribbon in the overlay still follows your voice. Nothing is drawn
+while the window is hidden.
+
+The first time, the home page shows a short guide:
+
+1. **Your key.** Right Ctrl by default. **Change…** opens Settings, where
+   **Press a key…** lets you choose another by pressing it.
+2. **Your languages.** Tick every language you dictate in. See *Languages*.
+3. **Try it.** Click in the box, hold your key, say a sentence and let go.
+
+**Done** puts the statistics back on the home page.
+
+Click **Quick check…** (in the guide or the sidebar) once on a new computer. It
+runs four real tests and tells you what to change when one fails:
+
+| Test | What it proves |
+| --- | --- |
+| Speech engine | The chosen model is loaded |
+| Your key | Windows delivers the press and the release of your key to the app |
+| Microphone | Listens for three seconds and reports how loud you were; nothing is kept |
+| Writing into a text field | Types and pastes a short sample into the box in the dialog, checks it arrived unchanged, and checks your clipboard was put back |
+
+**Copy results** copies the four outcomes as text for a bug report. It contains no
+audio and nothing you dictated.
+
+**Test microphone** on the home page records a sentence and shows the transcript
+without typing anywhere. The overlay warns **very quiet** when the input stays
+below about -48 dBFS for two seconds, and **too loud** (red bars) when the signal
+clips. Fix those first: recognition cannot recover words the microphone did not
+capture. See [troubleshooting](TROUBLESHOOTING.md) for permission and device
+problems.
 
 ## Find the model that understands you best
 
-Click **Check my voice…**. Read the five sentences shown, one at a time, with the
+Click **Compare models…**. Read the five sentences shown, one at a time, with the
 microphone you dictate with (**Record**, read, **Stop**; **Record previous again**
 redoes one). Then click **Compare models**: every downloaded model transcribes
 your recordings in its own temporary worker, and a table shows the words each got
@@ -44,27 +84,78 @@ repeat the check after changing microphones or rooms.
 ## Dictate into a field
 
 1. Click the intended editable field, with the cursor at the desired position.
-2. Hold **Ctrl+Alt+Shift+Space**, or your configured shortcut, and speak.
-3. Let go of any key of the shortcut to stop, then wait for the text.
-   A press shorter than 0.3 seconds is a tap: recording continues hands-free until
-   you press the shortcut again. **Settings → General → Shortcut behaviour** can
-   switch to press-to-toggle only or hold-to-talk only.
-4. Press **Escape** while recording or transcribing to cancel, even while you are
-   still holding the shortcut. Escape is claimed only during an active dictation
-   and released straight away. (If your shortcut uses only Ctrl+Shift, let go of it
-   first: Ctrl+Shift+Escape belongs to Task Manager and is left alone.)
+2. Hold **Right Ctrl**, or your own key, and speak.
+3. Let go and wait for the text. The overlay shows **Listening**, then
+   **Writing…**, then a tick and **Inserted**.
+4. Press **Escape** while recording or transcribing to cancel.
+
+A short tap on its own does nothing: the recording is dropped and a hint reminds
+you to hold the key or double-tap it. If your key is a modifier such as Right Ctrl
+and you press another key with it (Right Ctrl+C), the shortcut works as usual and
+the recording is dropped silently.
+
+**Settings → General → What the key does** offers the other behaviours: hold, or
+tap to keep recording until the next press; press to start and press again to
+stop; hold to talk only.
 
 Text follows the receiving application's normal cursor and selection behaviour.
 Keep the same application and field focused through recording and processing:
 the app checks that the window, field and process are unchanged before inserting
-and keeps the text for copying if they changed. Visual fields in browsers and
-Electron applications can share a native handle, so a switch between those fields
-may go undetected. Start in a disposable Notepad document when trying insertion
-for the first time.
+and keeps the text for you if they changed. If no text field could be identified
+when you started, the text goes to the field that has the keyboard when it is
+ready. Visual fields in browsers and Electron applications can share a native
+handle, so a switch between those fields may go undetected.
 
 Only the final transcript is inserted; partial text does not appear while you
 speak. Control characters are removed and the result is delivered as one line;
 phrases such as "new line" are not interpreted as commands.
+
+### Hands-free
+
+Double-tap your key and keep talking. The overlay turns ice blue and names the key
+that ends it. Each time you pause (0.9 seconds by default) the sentence so far is
+transcribed and written at the cursor while the microphone keeps listening.
+Press the key once to finish; the last words are still written.
+
+- Hands-free ends by itself after a minute without speech. **Settings → General →
+  Hands-free** changes the pause and that limit, or turns the limit off.
+- Enter is never pressed in this mode, whatever **After inserting** says.
+- **Escape** ends hands-free and discards everything that is not yet written.
+- Each sentence goes to the field that had the keyboard when the sentence ended,
+  so you can click elsewhere between sentences.
+
+### Languages
+
+Tick the languages you dictate in, in the first-run guide or under **Settings →
+General**. With one language, everything is written in it. With several, simply
+speak: each dictation is matched to one of your ticked languages, and the overlay
+shows which one it wrote (for example **DE**). Filler-word removal and the
+punctuation style follow that language. Mixing languages inside one sentence is
+written in the language that dominates.
+
+The Whisper models keep their own language detection inside your ticked
+languages. The Cohere models follow a single ticked language; with several ticked,
+they write whatever language you speak and the app tells from the words which of
+your languages it was. Parakeet always detects the language on its own, and the app
+again tells from the words which of your languages it was. The English-only
+Parakeet model ignores the choice, and Settings warns when it is chosen with
+another language ticked.
+
+### The overlay
+
+| Overlay | Meaning |
+| --- | --- |
+| Gold grains that follow your voice, **Listening** | Recording while you hold the key |
+| Ice-blue grains, **Hands-free** | Recording until you press the key again |
+| A wave running along the grains, **Writing…** | Transcribing, or polishing with AI |
+| Green tick, **Inserted** | The text was sent to the field |
+| Red, **Not inserted** | Nothing could be written; see *Recover a transcript* |
+
+**Settings → Output → Recording overlay** puts it at the bottom or top of the
+screen, hides it, or places it beside the text cursor. Only applications that
+report their text cursor to Windows (classic edit boxes, Office) support the last
+option; in browsers and most newer applications the overlay stays at the bottom.
+The overlay never takes keyboard focus.
 
 ## Inserting text: typing, pasting, Enter
 
@@ -72,12 +163,22 @@ phrases such as "new line" are not interpreted as commands.
 
 - **Type it** (default): the text is sent as Unicode keystrokes. Your clipboard is
   never touched.
-- **Paste it**: the text is placed on the clipboard, Ctrl+V is pressed, and your
-  previous clipboard (text, images, files) is put back about 0.6 seconds later.
+- **Paste with Ctrl+V**: the text is placed on the clipboard, Ctrl+V is pressed, and
+  your previous clipboard (text, images, files) is put back about 0.6 seconds later.
   The text is marked so Windows keeps it out of clipboard history (Win+V) and
   cloud sync. If you copy something yourself in between, your copy is kept and
-  nothing is restored over it. Pasting is faster for long text and works in some
-  applications that ignore typed input.
+  nothing is restored over it. Pasting works in some applications that ignore
+  typed input.
+- **Paste with Ctrl+Shift+V** or **Shift+Insert**: the same, for terminals that use
+  those keys.
+- **Only copy it**: the text is put on the clipboard and nothing is pressed; you
+  paste it yourself.
+
+Use the **Quick check** to see whether typing and pasting work on your computer.
+
+**Write the last dictation again** (Alt+Shift+Z by default, changeable or off under
+**Settings → Output**) inserts the most recent dictation at the cursor. Use it when
+a dictation landed nowhere: click the field, then press the shortcut.
 
 **After inserting** can press **Enter** or **Ctrl+Enter** once the whole text was
 inserted successfully, for example to send a chat message. It is never pressed
@@ -137,15 +238,39 @@ you do not use.
 
 | Model | Size | Languages | Notes |
 | --- | --- | --- | --- |
-| Whisper large-v3-turbo (default) | 1.6 GB | 99 | Uses language and dictionary hints; about 5 s per dictation on a CPU |
-| Parakeet TDT 0.6B v3 | 0.67 GB | 25 European | Several times faster on a CPU; detects the language itself |
+| Cohere Transcribe 2 · GPU | 2.35 GB | 14 | Fewest errors: half the German errors of Whisper large-v3-turbo; about 0.2 to 0.5 s per dictation on an Intel Arc GPU |
+| Cohere Transcribe 2 Nano · GPU (default with a suitable GPU) | 0.53 GB | 14 | Fastest to answer: about 0.1 to 0.2 s per dictation on an Intel Arc GPU; as accurate as Whisper large-v3-turbo |
+| Whisper large-v3-turbo · Intel GPU | 0.83 GB | 99 | Uses language and dictionary hints; about 0.3 s per dictation on an Intel Arc GPU |
+| Whisper large-v3-turbo (default without a suitable GPU) | 1.6 GB | 99 | Uses language and dictionary hints; about 5 to 6 s per dictation on a CPU |
+| Parakeet TDT 0.6B v3 | 0.67 GB | 25 European | Several times faster than Whisper large-v3-turbo on a CPU; detects the language itself |
 | Parakeet TDT 0.6B v2 | 0.66 GB | English | As fast as v3 |
 | Whisper small | 0.49 GB | 99 | Can translate your speech into English text |
 | Whistle | 17 MB | 7 | Tiny and fastest to load, least accurate |
 
-Parakeet ignores the language and dictionary hints; your dictionary still applies
-through near-miss correction. **Translate speech into English text** (General tab)
-works with Whisper small only.
+The two Cohere models run on the graphics processor and need one with a Vulkan
+driver; they have been tested on an Intel Arc GPU only. Their 14 languages are
+English, French, German, Italian, Spanish, Portuguese, Greek, Dutch, Polish,
+Chinese, Japanese, Korean, Vietnamese and Arabic, so they cover every language you
+can tick. Setup downloads Nano when it finds a GPU with a Vulkan driver, and the
+Intel-GPU Whisper model when it finds an Intel GPU; an Intel Arc laptop gets both.
+Setup does not fetch the full Cohere Transcribe 2: use its **Download** button.
+
+On its first start the app chooses the best installed model this computer can run,
+in this order: Cohere Transcribe 2, Nano, Whisper large-v3-turbo on the Intel GPU,
+Whisper large-v3-turbo on the CPU, then the others. If the model it picked needs
+the GPU and cannot start there (an untested graphics driver, too little graphics
+memory), it loads the next one in that order, says so and keeps that one. After
+that it keeps your choice; change it under **Settings → General → Speech model** or with **Compare
+models…**.
+
+Parakeet and the Cohere models take no dictionary hints; your dictionary still
+applies through near-miss correction. They cannot translate: **Translate speech
+into English text** (General tab) works with Whisper small only.
+
+The speeds and the accuracy notes above were measured on one laptop with public
+audiobook recordings. The German recordings are old literary German, half of them
+from one novel, so your own results can differ; **Compare models…** shows how each
+model does with your voice. See [speed and accuracy](BENCHMARKS.md).
 
 ## Tray controls and cancellation
 
@@ -153,7 +278,7 @@ Double-click the tray icon to open the app. Right-click it to access its menu.
 
 | Control | Behaviour |
 | --- | --- |
-| **Open Whistle Dictation** | Show the main window and its history |
+| **Open Whistle Dictation** | Show the main window: home, history, settings, quick check |
 | **Cancel dictation** / **Cancel** / Escape | Discard the active recording, transcription or AI step |
 | **Copy last transcript** / **Copy transcript** | Replace the clipboard with the selected transcript |
 | **Clear transcript** / **Clear all** | Remove all history entries |
@@ -191,12 +316,13 @@ starts.
 
 | Tab | Setting | Default | Meaning |
 | --- | --- | --- | --- |
-| General | Global shortcut | `Ctrl+Alt+Shift+Space` | Start and stop dictation from any application |
-| General | Shortcut behaviour | Hold or tap | Hold-or-tap; press to start and again to stop; or hold to talk only |
-| General | Spoken language | English | English, German, French, Spanish, Italian, Dutch, Polish, or automatic |
-| General | Speech model | Whisper large-v3-turbo | See *Choosing and downloading models* |
+| General | Your dictation key | `RightCtrl` | One key (press it after **Press a key…**) or a combination typed in |
+| General | What the key does | Hold, double-tap for hands-free | Or hold-or-tap, press-to-toggle, hold only |
+| General | Languages you dictate in | English | Tick one or several of English, German, French, Spanish, Italian, Dutch, Polish |
+| General | Speech model | Best installed for this PC | See *Choosing and downloading models* |
 | General | Translate into English | Off | Whisper small only |
 | General | Microphone, recording limit | Windows default, 300 s | Limit 10–900 seconds |
+| General | Hands-free pause and silence limit | 0.9 s, 1 minute | When a sentence is written, and when listening stops by itself |
 | General | Escape cancels | On | Escape is held only during an active dictation |
 | Text | Capitalization and cleanup | On | Capitalize the first character, tidy punctuation spacing |
 | Text | Final period | Off | Add a period when terminal punctuation is missing |
@@ -204,10 +330,12 @@ starts.
 | Text | Near-miss correction | On | See *Personal dictionary* |
 | Text | Filler removal | On | "uh", "hmm" and similar; "um" (English), "äh" (German), "euh" (French) for the detected or chosen language; words said three or more times in a row |
 | Text | Personal dictionary, exact replacements, extra filler words | Empty | Up to 128, 128 and 64 entries |
-| Output | Insert by | Type | Or paste, with clipboard restore |
+| Output | Insert by | Type | Or paste (three keystrokes to choose from, clipboard restored), or copy only |
+| Output | Write the last dictation again | `Alt+Shift+Z` | Empty turns it off |
 | Output | After inserting | Off | Or Enter / Ctrl+Enter |
 | Output | Sound, volume | Off, Chime, 60 | Chime, Pop, Soft, or your own `data/sounds/custom-start.wav` and `custom-stop.wav` (16-bit PCM) |
-| Output | Recording overlay | Bottom | Top, bottom or hidden; shows level and microphone hints |
+| Output | Recording overlay | Bottom | Bottom, top, beside the text cursor, or hidden |
+| Output | Appearance | Dark | Or light, or match Windows. The plate of sand and the overlay are dark in every theme |
 | AI | AI clean-up and its options | Off | See *AI clean-up* |
 | Models | Downloads | — | See *Choosing and downloading models* |
 | Advanced | History size, save history text | 5, off | See *History* |
@@ -216,9 +344,14 @@ starts.
 | Advanced | Mute speakers while recording | Off | Restored afterwards; speakers you had muted stay muted |
 | Advanced | Start with Windows | Off | Current-user sign-in entry |
 
-The shortcuts accept combinations of `Ctrl`, `Alt`, and `Shift` with a letter,
-digit, supported named key, or function key, and must include `Ctrl` or `Alt`.
-If a new shortcut cannot be registered, the previous one stays active.
+A single key can be Right Ctrl, Right Shift, Right Alt, Caps Lock, Pause, Scroll
+Lock, Insert, the Menu key, the Copilot key, Home, End, Page Up, Page Down or F1 to
+F24. Settings explains what each choice means: Caps Lock no longer switches
+capitals while the app runs, and Right Alt is AltGr on German and most European
+keyboards, where it types @, € and braces, so choose another key there.
+Combinations use `Ctrl`, `Alt` and `Shift` with a letter, digit, supported named
+key or function key, and must include `Ctrl` or `Alt`. If a new shortcut cannot be
+registered, the previous one stays active.
 
 ### Personal dictionary
 
@@ -232,7 +365,7 @@ Project Atlas
 
 Each phrase must be non-empty, single-line text of at most 120 characters.
 Dictionary entries bias Whistle and give Whisper a short vocabulary prompt;
-Parakeet accepts no such hint. None of this trains a model.
+Parakeet and the Cohere models accept no such hint. None of this trains a model.
 
 With **near-miss correction** on, one to three neighbouring words that are spelled
 or sound almost like an entry are replaced by it after recognition, so "charge
@@ -241,8 +374,9 @@ code, the approach of the open-source Handy app. Know its limits:
 
 - A common word that sounds like an entry is rewritten too. With `Lyft` in the
   dictionary, "lift" becomes "Lyft". Remove such entries or turn correction off.
-- Only plain ASCII letters and digits are matched; entries such as `München` are
-  still used as recognition hints but never as correction targets.
+- Accented letters are folded before matching, so `Müller` also corrects "Muller"
+  and "Mueller". Entries in other scripts, such as Cyrillic or Chinese, are never
+  used as correction targets.
 - Unlike Handy, a long entry never swallows the word before it ("to kubernetes"
   becomes "to Kubernetes", not "Kubernetes").
 
@@ -270,7 +404,10 @@ portable executable; [settings.example.json](../settings.example.json) shows the
 schema. An advanced `inference_timeout_seconds` field (default 300, range 15–600)
 is available only in the file. Quit the app before editing it by hand, keep a
 backup, and use valid JSON; unknown fields and invalid values are rejected. Files
-from older versions load with the new options at their defaults.
+from older versions load with the new options at their defaults. Besides your own
+saves, the app writes only `recognizer` and `automatic_model` by itself: when a
+GPU model it picked has run, and after it had to move on from a model that could
+not start. `automatic_model` is true while a model the app picked has not run yet.
 
 ## Longer recordings
 
@@ -287,9 +424,12 @@ and shows a notice. Check words near split boundaries when testing long dictatio
 Every result appears in the history whether insertion succeeds or not. If the app
 reports changed focus, lost audio, blocked input, or incomplete insertion:
 
-1. Open the app and select the entry (marked *not inserted*).
-2. Inspect the destination for a partially inserted prefix.
-3. Click **Copy transcript**, return to the field, and paste what you need.
+1. Click the field where the text belongs and press **Alt+Shift+Z** to write the
+   last dictation again. The overlay names this shortcut when it reports
+   **Not inserted**.
+2. Or open the app, choose **History**, and select the entry (marked *not
+   inserted*). Inspect the destination for a partially inserted prefix, click
+   **Copy transcript**, return to the field, and paste what you need.
 
 There is no automatic retry after partial insertion because it could duplicate
 text. Lost microphone audio also suppresses automatic insertion.
@@ -300,6 +440,8 @@ text. Lost microphone audio also suppresses automatic insertion.
 | --- | --- |
 | App memory | Recordings of recent dictations (for re-transcribing, up to 96 MB) and their text, until the app quits; with *Keep the microphone open*, the last 0.3 s of microphone audio |
 | `data/settings.json` | Your settings, dictionary, replacements and the AI server address and model; never an API key |
+| `data/stats.json` | Five numbers for the home page: words in total and today, speaking time, number of dictations, and the date of the "today" count. Never any text; delete the file to reset |
+| `data/cache/openvino/` | OpenVINO's compiled copy of the Intel-GPU model, so later starts are fast |
 | `data/history.json` | Only if *Save the history text* is on: text and timings of recent dictations; deleted when turned off |
 | `data/app.log` and rotated copies | Operational events, durations, counts and error categories; no speech, transcript, dictionary or window content |
 | `data/sounds/` | Generated sound-cue files, and your own custom cues |
@@ -309,8 +451,8 @@ text. Lost microphone audio also suppresses automatic insertion.
 Recognition always runs on this computer. With AI clean-up on, transcript text
 (never audio) goes to the configured server; the default is Ollama on this
 computer. Model downloads contact Hugging Face only when you click **Download**
-or run setup. **Copy transcript** and the paste option use the Windows clipboard;
-pasted dictations are excluded from clipboard history.
+or run setup. **Copy transcript**, the paste options and copy-only use the Windows
+clipboard; pasted dictations are excluded from clipboard history.
 
 For desktop compatibility and speech evaluation, use the
 [acceptance checklist](ACCEPTANCE.md).

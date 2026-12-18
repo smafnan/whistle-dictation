@@ -318,6 +318,15 @@ def test_close_kills_stubborn_worker_and_releases_queues(service, monkeypatch):
     assert instance._pending is None and instance._deadline == 0
 
 
+def test_close_leaves_a_worker_windows_cannot_end_without_raising(service, monkeypatch):
+    instance, _ = service
+    process = instance._process
+    monkeypatch.setattr(process, "terminate", lambda: None)
+    monkeypatch.setattr(process, "kill", lambda: None)  # for example stuck in a graphics driver
+    instance.close()
+    assert instance._process is None and not getattr(process, "closed", False)
+
+
 def test_queue_reader_closes_before_feeder_sentinel_with_bounded_join(service):
     instance, _ = service
     events = []

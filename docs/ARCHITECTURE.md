@@ -1,5 +1,160 @@
 # Whistle Dictation architecture and delivery plan
 
+## One key, hands-free and the new interface (0.5.0) — 15 December 2026
+
+**Key input.** `keyhook.py` adds a second listener beside `GlobalHotkey`: a
+`WH_KEYBOARD_LL` hook for shortcuts that are a single key, which `RegisterHotKey`
+cannot bind and never reports the release of. Windows removes a hook whose callback
+is slow, so the callback only classifies the event and queues it; a dispatcher
+thread calls the controller, and the hook is re-installed every two minutes while
+the key is up. Injected events are ignored. A trigger that is a modifier (Right
+Ctrl) is passed through to applications, and another key during the hold reports
+an abort instead of a release; any other trigger key is swallowed. The controller
+chooses the listener from the shortcut text, so both kinds share one code path.
+
+**Gestures.** Hold records and stops on release. A release shorter than 0.3 seconds
+starts a 0.45-second window: a second press locks hands-free on the same recording,
+so nothing said in between is lost; otherwise the recording is dropped with a hint.
+
+**Hands-free.** The recorder tracks speech against an adaptive noise floor. At each
+pause the controller takes the audio so far as one utterance, captures the focused
+field at that moment, and queues it. Utterances go through the single-flight engine
+one at a time and are inserted in order; a normal dictation started meanwhile waits
+its turn. Guard rails: no automatic Enter, an idle limit, a 26-second cut for
+speech without a pause, and Escape drops everything queued or in flight.
+
+**Languages.** Settings hold the languages the user speaks. With several,
+`language` is None and recognizers that accept candidates (both Whisper engines)
+are kept inside that list; `language.choose_language` then settles the language of
+the transcript from the recognizer's report or, failing that, from function words
+and letters in the text. Formatting and filler removal use that language.
+
+**Intel GPU engine.** `ovwhisper.py` runs the OpenVINO INT8 export of Whisper
+large-v3-turbo through OpenVINO GenAI's Whisper pipeline. Silence is removed with
+the existing voice-activity detector first, because the model writes a word for
+pure silence. The compiled model is cached under `data/cache/openvino/`. The
+catalog marks the model as needing an Intel GPU.
+
+**GGUF engine.** `transcribecpp.py` runs Cohere Transcribe 2 and Cohere Transcribe 2
+Nano, each a single pinned Q8_0 GGUF file, through transcribe.cpp 0.6.0 (MIT), the
+engine the Handy app uses, on a graphics processor through Vulkan. `gpu_devices`
+lists the devices transcribe.cpp reports as a separate (`gpu`) or built-in
+(`igpu`) graphics processor, separate first and then by memory; it is empty when
+there is none or the engine is missing. `gpu_device(need)` takes the first with
+room for the model file plus 20 % working space (`HEADROOM`); a device that
+reports no memory counts as large enough. `GgufRecognizer` refuses to load
+without such a device, with a message that tells a GPU that is too small from no
+GPU, and turns the engine's out-of-memory error, while loading or while writing,
+into the same kind of message. The loader passes `smaller`, the model to suggest
+instead (Nano for the full model; none for Nano, so a CPU model is suggested). It
+opens the model on the device and makes the first run while loading, because the
+very first run on a computer prepares the GPU programs; it loads the voice filter
+at the same time. When the engine stops a run early (`OutputTruncated`, also for a
+run that repeats itself), the partial text is kept. Each recording passes through the Silero voice filter before decoding,
+because for pure digital silence both models write stock phrases when a language
+is given. The models take no vocabulary prompt, so dictionary words are applied
+after recognition by near-miss correction, as for Parakeet. They report no
+language: with several languages ticked the language is passed as None and
+`language.choose_language` decides from the text; a fixed language the model does
+not list is also left to the model. The native library lists its devices on
+stderr while it loads and logs every later step, so stderr is muted while the
+engine is imported and lists its devices, and the log callback is switched off.
+Measurements are in [BENCHMARKS.md](BENCHMARKS.md).
+
+**First-start model.** Only when there is no settings file yet,
+`models.recommended` picks the first installed and usable model in this order:
+`cohere`, `cohere_nano`, `turbo_gpu`, `turbo`, `parakeet`, `whisper_small`,
+`parakeet_en`, `whistle`; with none of them it returns `turbo`, which is still the
+default in `config.py`. `--download-gpu`, run by Setup, fetches Nano where a GPU
+with a Vulkan driver is found and the Intel GPU Whisper model where an Intel GPU
+is found; the full Cohere Transcribe 2 (2.35 GB) comes only from Settings → Models
+or `--download cohere`. A fresh install on an Intel Arc laptop therefore starts
+with Nano.
+
+`models.usable` answers from `models.gpus(engine)`, which asks once per app run in
+a short-lived spawned process (`_probe_gpus`) and keeps the answer, so neither the
+Vulkan nor the OpenVINO GPU driver loads into the tray app and a driver fault
+cannot take it down. The probe waits for the answer or for the child to end,
+whichever comes first, and stops a child still running when its time is up. All
+probes of one app run share `PROBE_SECONDS` (20 seconds) of waiting
+(`_probe_waited`), so a hanging driver cannot hold up the start once per engine;
+an engine asked after the time is used up, or whose probe does not answer within
+what is left, counts as having no GPU for the run. For
+GGUF models it also checks the memory, with the same rule as `gpu_device`. The
+settings dialog asks the same cached question; when nothing has asked yet in this
+run, the first GPU model picked there waits for the probe (0.3 to 0.8 seconds
+measured).
+
+A first-start model that needs a GPU and then fails to load is replaced:
+`TrayApplication._fall_back` loads `recommended(root, exclude=…)`, the next model
+in the order, keeps a waiting dictation queued for it, and says so in the status
+line. It does this only while `settings.automatic_model` is set and before any
+model has loaded in this run. A first start sets the flag with the recommended
+model; it is saved with any settings save, so a quit or crash during the first
+load leaves the pick automatic for the next start. Only a successful load or a
+user's pick of a model clears it: `_apply_settings(new, chose_model=…)` treats a
+changed model as a pick, `edit_settings` also a model changed in the dialog that
+equals the one now running, and `voice_check` also choosing the model that is
+still loading. A saved choice is never swapped, and a failure after the model has
+run goes through Retry as before. A recording, queued
+dictation or hands-free segment made while the failed model loaded is relabelled
+with the new model, so history names the model that wrote it. The new model is
+saved once it is ready (and at once if a settings file already exists), so the
+next start does not try the failed model again. An automatic GPU pick that loads
+is saved too, even without a settings file, so a later start keeps it after a
+passing failure (Retry) instead of switching models for good; an automatic CPU
+pick, which never falls back, leaves no settings file, as before. `_save_model_choice` writes only
+the model and its flag onto the saved settings, never a shortcut given with
+`--hotkey` for one launch. If starting the next model itself raises, the error is
+shown as usual, without another fallback. A settings
+dialog that was open during the switch and is saved without a model change keeps
+the new model: `edit_settings` compares the dialog's model with the one it was
+opened with, not with the current one.
+
+`--doctor` with no settings file checks the same first-start choice; with a saved
+pick still marked `automatic_model` it checks that saved pick, as the app would
+load it. It tries each
+GPU candidate in a real speech worker first (`start_failure`, through
+`EngineService`, with the worker's 90-second load deadline), so a driver crash or
+hang ends only the worker; it moves on as the app does and lists the failed models
+under `gpu_model_warnings`, then loads the model that started in its own process
+for the silence check.
+
+**Text delivery.** `capture_target` now accepts a focused control in another
+process when it is a child of the foreground window (Store apps) and a window
+that reports no focused control; a dictation whose start has no identifiable
+field resolves its target when the text is ready. `ensure_target` still verifies
+window, control and process before every packet. Delivery methods are typing,
+three paste keystrokes, and copy-only; `paste_last` re-delivers the last text.
+
+**Interface.** `theme.py` holds the palettes and the one style sheet; widgets name
+a style instead of carrying colours, and `tests/test_theme.py` keeps every text
+colour at a contrast of at least 4.5:1. The overlay is a frameless, never-focused
+pill with a state (listening, hands-free, working, done, problem), a ribbon of
+grains and a language badge; temporary messages expire into a callback or hide.
+`stats.py` keeps word counts and durations, never text.
+
+**Motion.** `motion.py` has one frame clock for the whole interface and springs
+that widgets move towards a target; the clock runs only while something is moving.
+With animations switched off (Windows *Animation effects* off, the environment
+variable `WHISTLE_MOTION=off`, or Qt's offscreen platform used by the tests) every
+spring jumps to its target at once, so a state change is complete when the call
+returns. `plate.py` simulates a few thousand grains on a vibrating plate with
+numpy: each grain is pulled towards the still lines of the current figure and
+shaken in proportion to the microphone level, and the widget draws them into a
+trail buffer that fades from frame to frame. The plate stops its own frames when
+the window is hidden or the sand is at rest. `widgets.py` holds the controls that
+paint themselves because a style sheet cannot animate: buttons, the rail, the key
+cap, the counting numbers and the page fade. The overlay reports what it
+shows through one signal, and the controller passes that and the microphone level
+to the plate. Only while the overlay shows nothing does the controller use the
+plate for news of its own: the speech model is loading, or failed to load.
+
+**Quick check.** `SelfTestDialog` exercises the real key hook (the controller
+routes key events to it while it is open), a real microphone stream that is
+discarded, and real typing and pasting into its own text box, comparing what
+arrived and whether the clipboard was restored.
+
 ## Handy parity update (0.4.0) — 7 December 2026
 
 New modules and the boundaries they keep:
@@ -311,7 +466,7 @@ different portable root.
 | `models/libneedle.dll` | Extracted architecture-specific native runtime | Persist until removed |
 | `models/manifest.json` | Revisions, architecture, artifact hashes | Persist until removed |
 | `.cache/` | Setup downloads and development test artifacts | Local cache |
-| `data/settings.json` | Shortcut, device, language, dictionary, formatting, timeout | Persisted after explicit Save |
+| `data/settings.json` | Shortcut, device, language, dictionary, formatting, timeout, speech model | Persisted when you save (Settings, the first-run guide, Compare models) and when the app keeps a speech model it picked (a GPU model that has run, or a fallback) |
 | `data/app.log` and backups | Operational status, durations, character counts, exception classes | Rotating: 256 KB plus two backups |
 
 The settings loader rejects unknown fields and validates resource limits,

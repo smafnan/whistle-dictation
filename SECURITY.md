@@ -23,8 +23,24 @@ this independently maintained project.
   Hugging Face; every file is checked against a recorded SHA256 before the model
   is loaded. Dictation itself makes no network request.
 - Recordings of recent dictations are held in memory only. Settings, optional
-  history text (`data/history.json`, off by default) and metadata-only logs remain
-  in the app directory.
+  history text (`data/history.json`, off by default), usage counts without any text
+  (`data/stats.json`) and metadata-only logs remain in the app directory.
+- A single dictation key is read with a low-level keyboard hook (`WH_KEYBOARD_LL`).
+  The callback compares each event with the one configured key and passes everything
+  else on untouched; it keeps no record of other keys and ignores simulated input,
+  so the app's own typing can never start a dictation. A key combination uses
+  `RegisterHotKey` and no hook.
+- Hands-free dictation keeps the microphone open until you end it or the silence
+  limit is reached, never presses Enter, and inserts each sentence only into the
+  window and control that had the keyboard when that sentence ended.
+- OpenVINO depends on a telemetry package. The app blocks its import before OpenVINO
+  loads, and the portable build excludes it.
+- The Cohere models run in transcribe.cpp, which makes no network requests; apart
+  from its own libraries and the graphics driver it opens only the local model
+  file, after its SHA256 check. The app switches off the native library's log
+  output. The graphics driver may keep a cache of compiled GPU programs; where it
+  keeps it was not checked. The tray app asks which GPUs exist in a short-lived separate process, so
+  no graphics driver loads into it.
 - Optional AI clean-up (off by default) sends transcript text, never audio, to the
   configured OpenAI-compatible server. The default is a local Ollama address, which
   bypasses system proxies. API keys are read from a named environment variable and
@@ -34,8 +50,10 @@ this independently maintained project.
 - Command-line control uses a local named pipe restricted to the current Windows
   user and accepts four fixed words (`toggle`, `toggle-ai`, `cancel`, `show`).
 - *Start with Windows* (off by default) writes one value under the current user's
-  `Run` key. The optional paste method marks dictations to be excluded from Windows
-  clipboard history and cloud sync, and restores the previous clipboard.
+  `Run` key. The optional paste methods mark dictations to be excluded from Windows
+  clipboard history and cloud sync, and restore the previous clipboard. The
+  copy-only method and **Copy transcript** leave the text on the clipboard on
+  purpose.
 - Workers are isolated in processes for crash and cancellation handling. This is
   not a security sandbox for untrusted native code.
 - Focus checks use native Windows handles and process identity. They cannot

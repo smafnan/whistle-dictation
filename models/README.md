@@ -11,6 +11,20 @@ Setup also downloads the pinned Whisper large-v3-turbo CTranslate2 model to
 and file hashes are recorded in `src/whistle_dictation/models.py`. The
 checkpoint's MIT license is `WHISPER-MIT-LICENSE.txt`.
 
+On a computer with an Intel GPU, setup also downloads the OpenVINO INT8 export of
+Whisper large-v3-turbo to `whisper-large-v3-turbo-ov/` (about 0.83 GB, MIT, the same
+license file). OpenVINO keeps its compiled copy of the model in `data/cache/openvino/`.
+
+On a computer with a GPU that has a Vulkan driver, setup also downloads Cohere
+Transcribe 2 Nano to `cohere-transcribe-2.0-nano/`
+(`cohere-transcribe-2.0-nano-Q8_0.gguf`, about 0.53 GB). Settings → Models, or
+`--download cohere`, adds the full Cohere Transcribe 2 to `cohere-transcribe-2.0/`
+(`cohere-transcribe-2.0-Q8_0.gguf`, about 2.35 GB). Both are Q8_0 GGUF conversions
+from the Hugging Face repositories `handy-computer/cohere-transcribe-2.0-nano-gguf`
+and `handy-computer/cohere-transcribe-2.0-gguf`, licensed Apache-2.0, and run on
+the GPU through transcribe.cpp. Their revisions and SHA256 are recorded in
+`src/whistle_dictation/models.py` and checked before loading.
+
 Setup also downloads the pinned Parakeet TDT 0.6B v3 ONNX INT8 files to
 `parakeet-tdt-0.6b-v3/` (about 0.67 GB). Settings → Models can add Parakeet TDT
 0.6B v2 (`parakeet-tdt-0.6b-v2/`, English) and Whisper small

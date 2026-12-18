@@ -99,6 +99,7 @@ README instructions for dependency setup and the doctor/smoke launch scripts.
 | Session | Valid transitions, cancellation invalidating prior IDs/targets, stale response rejection, closed state | `tests/test_config_text_session.py` |
 | Worker service | Single flight; language/keywords/progress; malformed output/errors; deadlines; crash/termination cleanup; startup failure; shared-audio ownership/release | `tests/test_engine.py` |
 | Runtime | Verified cached download, integrity failure preserving prior file, corrupt artifact rejection, offline/local environment | `tests/test_engine.py` |
+| GGUF engine (fake engine and voice filter) | Catalog pins one `.gguf` file per model with SHA256 and size, marked as needing a GPU and taking no vocabulary prompt; loader opens the pinned file; no GPU device refuses loading and marks the models unusable; a missing engine marks them unusable; first run and log switch-off during loading; silence never decoded; language passed through, a language the model does not list left to the model; preference among the GPU models on first start | `tests/test_recognizers.py` |
 | Tray controller | Preview isolation; exactly-once result handling; stale/cancelled result rejection; overflow/manual recovery; settings snapshots; indicator flags; cleanup and retry | `tests/test_app.py` |
 
 These tests do not establish browser DOM identity, actual `SendInput` behavior
@@ -159,8 +160,36 @@ For each ordinary insertion trial, record:
 | Reserved or already registered shortcut | Registration error is understandable; settings and preview remain usable | Pending desktop check |
 | Save a conflicting replacement shortcut | Prior shortcut/settings remain usable | Pending desktop check |
 | Close main window | Window hides; tray and shortcut continue working | Pending desktop check |
-| Hold shortcut 3 s in Notepad, release modifiers first and then Space (and the reverse) | Recording stops on the first key released; no stray spaces or characters typed into Notepad | Pending physical keyboard |
-| Tap shortcut, speak, tap again | Recording continues after the tap and stops on the second press | Pending physical keyboard |
+| Key combination (for example `Ctrl+Alt+Space`): hold 3 s in Notepad, release modifiers first and then Space (and the reverse) | Recording stops on the first key released; no stray spaces or characters typed into Notepad | Pending physical keyboard |
+| Key combination in *Press to start, press to stop* mode: tap, speak, tap again | Recording continues after the tap and stops on the second press | Pending physical keyboard |
+| Single key (default Right Ctrl): hold 3 s in Notepad, speak, let go | Text is written on release; the key does nothing else while held | Pending physical keyboard |
+| Single key: tap once and let go quickly | Nothing is written; the pill explains hold and double-tap | Pending physical keyboard |
+| Single key: double-tap, speak three sentences with pauses, tap once | Each sentence is written after its pause; the last tap ends hands-free; Enter is never pressed | Pending physical keyboard and live microphone |
+| Hands-free left alone | Listening ends by itself after the idle time in Settings | Pending live microphone |
+| Right Ctrl + C while the key is the dictation key | The copy works; no recording is kept | Pending physical keyboard |
+| English and German both ticked: dictate one sentence in each | Each is written in the language spoken; the pill shows both languages | Measured with Whisper on the Intel GPU on 80 recorded clips, language right in all 80; live microphone pending |
+| Cohere Transcribe 2 Nano or Cohere Transcribe 2, English and German ticked: dictate 3 s, 8 s and longer | Each is written in the language spoken | Measured on 20 English and 20 German recorded clips, from audio handed to the speech worker to text back, typing not included; median for 3 s, 8 s and whole 7- to 15-second clips: Nano 0.08, 0.14 and 0.19 s, Cohere Transcribe 2 0.19, 0.31 and 0.42 s; language right 40 of 40 at each length; live microphone pending |
+| Cohere Transcribe 2 Nano or Cohere Transcribe 2, English and German ticked: dictate about 1.5 s | Each is written in the language spoken | Not always on recorded clips cut to 1.5 s (measured outside the speech worker, language decided from the text): English right 38 of 40 with both models, German 30 of 40 (Nano) and 34 of 40 (Cohere Transcribe 2), against 40 and 35 of 40 for Whisper on the Intel GPU; live microphone pending |
+| First start with no settings file on a computer with a GPU that has a Vulkan driver | The first installed model the GPU can run is chosen, in the order Cohere Transcribe 2, Cohere Transcribe 2 Nano, Whisper on the Intel GPU; the first dictation does not wait for GPU preparation | Order tested with fakes; speech worker ready after 2.0 s (Nano) and 6.2 s (Cohere Transcribe 2) on the development laptop; pending desktop check |
+| Silence, hiss, a click or a beep with a Cohere model | Nothing is written | Silence never decoded (tested with a fake voice filter); without the filter both models wrote a stock phrase for pure digital silence when a language was given, and nothing for hiss, a click or a beep; live microphone pending |
+| Setup on a fresh laptop with an Intel Arc GPU | Nano and the Intel GPU Whisper model download and pass their checksums; the app starts with Nano | Pending (the files were fetched with the same pinned addresses and checksums, then placed in `models/`) |
+| Cohere models on an AMD or NVIDIA GPU, or on a GPU with little memory | The model loads and dictates, or loading fails with a clear message and a CPU model can be chosen | Pending; only an Intel Arc 140V tested |
+| Portable build with a Cohere model selected | `--doctor` and `--smoke-test` pass in the built folder | Pending |
+| Write-again shortcut (default `Alt+Shift+Z`) in a second textbox | The last dictation is written again | Pending desktop check |
+| Overlay position *At the text cursor* in Notepad, a browser and Word | Pill sits near the caret, or at the bottom where the application reports no caret | Pending desktop check |
+| Dictate into a Microsoft Store application (for example the new Notepad or Teams) | Text is written into the focused field | Fake window tree tested; pending desktop check |
+| Start dictating with no textbox focused, then click one before letting go | Text is written into the field that has the keyboard when it is ready | Controller contract tested; pending desktop check |
+| Dictate with no textbox focused at any point | Nothing is typed blindly: the pill says *Not inserted* and names the write-again shortcut; the text is in History | Controller contract tested; pending desktop check |
+| Quick check, all four rows | Engine, key, microphone and writing each report a result that matches what happened | Dialog logic tested with fakes; pending desktop check |
+| First start with no settings file | Welcome card appears; ticking German takes effect at once; *Done* shows the statistics | Controller contract tested; pending desktop check |
+| Open the window and watch the plate | Sand pours in and draws a figure within three seconds; movement is smooth, without stutter | Frames rendered and inspected; pending check on a real screen |
+| Hold the key and speak with the window open | The key on screen goes down; the sand shakes with the voice and settles in each pause; the figure travels while the text is written | State and level path tested; pending live microphone |
+| Double-tap for hands-free with the window open | The sand and the pill turn ice blue, and gold again when hands-free ends | Tested without animation; pending desktop check |
+| Move the pointer over the plate, the buttons, the numbers and the rail | Grains move out of the way and run back behind the pointer; buttons carry a light under the pointer; numbers and rail entries grow heavier | Pointer events tested; frames rendered and inspected; pending check on a real screen |
+| Turn off *Animation effects* in Windows, restart the app | Every state shows at once; nothing moves by itself; the level ribbon in the pill still follows the voice | Tested (the suite runs this way); pending desktop check |
+| Minimise the window or close it to the tray during a dictation | Processor use of the app drops to what dictation needs; the pill still animates | Hidden plate tested to take no frames; pending measurement |
+| Maximise the window on a large screen | The home page stays in the middle at a readable width; the sand keeps its look and stays smooth | Rendered at 1920×1080 and timed (5 to 9 ms a frame); pending check on a real screen |
+| Window on a second screen with other scaling (100 %, 150 %, 200 %) | Grains keep the same size and brightness; the title bar is dark in the dark theme | Rendered at 100 % and 125 %; pending desktop check |
 | Sound cues enabled with laptop speakers | Start tone is not transcribed; text matches speech | Pending live microphone |
 | Quit while idle, recording, processing | Microphone/hotkey/worker released; no later insertion | Pending desktop check |
 | Microphone preview | Result stays in app; no external insertion | Pending live microphone |

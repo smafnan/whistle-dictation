@@ -184,7 +184,50 @@ class MicrophoneRecorder:
                     raise RuntimeError("Microphone is already recording.")
             self._open_stream(recording=True)
 
+    # Pause detection for hands-free dictation --------------------------------------------
+    # A block counts as speech when it is clearly above the slowly tracked room noise.
+    # This only decides where to cut; the recognizer's own voice-activity filter still
+    # removes non-speech, so an imperfect threshold costs a late or early cut, not words.
+    SPEECH_FLOOR_RMS = 0.008
+    SPEECH_OVER_NOISE = 3.5
+
+    def _track_speech(self, level: float, count: int) -> None:
+        noise = getattr(self, "_noise", 0.003)
+        threshold = max(self.SPEECH_FLOOR_RMS, noise * self.SPEECH_OVER_NOISE)
+        if level >= threshold:
+            self._voiced_samples = getattr(self, "_voiced_samples", 0) + count
+            self._silent_samples = 0
+        else:
+            self._silent_samples = getattr(self, "_silent_samples", 0) + count
+            self._noise = noise * 0.95 + level * 0.05  # adapt to the room while nobody speaks
+
+    @property
+    def speech_seconds(self) -> float:
+        """Speech captured since the recording started or the last segment was taken."""
+        with self._lock:
+            return getattr(self, "_voiced_samples", 0) / self._sample_rate if self._sample_rate else 0.0
+
+    @property
+    def silence_seconds(self) -> float:
+        """Length of the current run of non-speech at the end of the recording."""
+        with self._lock:
+            return getattr(self, "_silent_samples", 0) / self._sample_rate if self._sample_rate else 0.0
+
+    def take_segment(self) -> CapturedAudio:
+        """Hand out everything captured so far and keep recording (hands-free dictation)."""
+        with self._lock:
+            if not self._recording:
+                raise RuntimeError("Microphone is not recording.")
+            chunks, self._chunks = self._chunks, []
+            self._sample_count = 0
+            self._voiced_samples = self._silent_samples = 0
+            sample_rate, overflow = self._sample_rate, self._overflow
+            self._overflow = False
+        samples = np.concatenate(chunks) if chunks else np.empty(0, dtype=np.float32)
+        return CapturedAudio(samples=samples, sample_rate=sample_rate, overflow=overflow)
+
     def _reset_capture(self) -> None:
+        self._voiced_samples = self._silent_samples = 0
         self._chunks = []
         self._sample_count = 0
         self._max_samples = min(self._sample_rate * self.max_seconds, MAX_CAPTURE_SAMPLES)
@@ -257,6 +300,7 @@ class MicrophoneRecorder:
                     self._level = float(np.sqrt(np.mean(np.square(chunk, dtype=np.float64))))
                     self._loudest = max(self._loudest, self._level)
                     self._clipped += int(np.count_nonzero(np.abs(chunk) >= 0.999))
+                    self._track_speech(self._level, count)
                 self._limit_reached = self._sample_count >= self._max_samples
             except Exception as error:
                 # The owner will surface the callback failure from stop().

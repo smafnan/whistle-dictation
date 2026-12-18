@@ -35,10 +35,12 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Whisper Turbo download failed. Setup stopped; Run.cmd is not ready.' }
         & $pythonPath -m whistle_dictation --download-parakeet
         if ($LASTEXITCODE -ne 0) { throw 'Parakeet download failed. Setup stopped; Run.cmd is not ready.' }
+        & $pythonPath -m whistle_dictation --download-gpu
+        if ($LASTEXITCODE -ne 0) { Write-Warning 'A GPU speech model could not be downloaded; the CPU models still work. Download it later in Settings > Models.' }
         & $pythonPath -m whistle_dictation --doctor
         if ($LASTEXITCODE -ne 0) { throw 'Model/runtime checks failed. Setup stopped; see the doctor output above.' }
     }
-    Write-Host 'Setup complete. Whisper Turbo is the default; Parakeet is available in Settings. Run Run.cmd, then hold or tap Ctrl+Alt+Shift+Space in a textbox.'
+    Write-Host 'Setup complete. Run Run.cmd, click into any textbox, hold Right Ctrl and speak; double-tap Right Ctrl for hands-free. On its first start the app uses the best model this computer can run; if you used an earlier version, choose the new model under Settings > General > Speech model.'
 } finally {
     foreach ($variableName in $previousEnvironment.Keys) {
         [Environment]::SetEnvironmentVariable($variableName, $previousEnvironment[$variableName], 'Process')

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "whistle-dictation"
-version = "0.4.0"
-description = "Local Windows hotkey dictation with offline Whisper, Parakeet or Cactus Whistle models"
+version = "0.5.0"
+description = "Local Windows dictation with one key: offline Whisper, Parakeet or Cactus Whistle models"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -14,6 +14,8 @@ dependencies = [
   "cactus-needle[mic]==3.1.0",
   "faster-whisper==1.2.1",
   "onnx-asr==0.12.0",
+  "openvino-genai==2026.5.1.0",
+  "transcribe-cpp==0.6.0",
   "PySide6>=6.8,<7",
   "numpy>=2,<3",
   "sounddevice>=0.5,<0.6",

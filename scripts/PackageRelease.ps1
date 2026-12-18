@@ -18,7 +18,7 @@ try {
     if ($manifest.architecture -ne 'win_amd64') {
         throw 'This release script currently packages the Windows AMD64 build only.'
     }
-    foreach ($requiredFile in @('LICENSE','README.md','settings.example.json','models\libneedle.dll','models\whistle.cact','models\whisper-large-v3-turbo\model.bin','models\parakeet-tdt-0.6b-v3\encoder-model.int8.onnx','licenses\Cactus-Apache-2.0.txt','licenses\Python-LICENSE.txt','licenses\Whisper-Turbo-MIT.txt','licenses\Parakeet-CC-BY-4.0-NOTICE.txt')) {
+    foreach ($requiredFile in @('LICENSE','README.md','settings.example.json','models\libneedle.dll','models\whistle.cact','models\whisper-large-v3-turbo\model.bin','models\parakeet-tdt-0.6b-v3\encoder-model.int8.onnx','licenses\Cactus-Apache-2.0.txt','licenses\Python-LICENSE.txt','licenses\Whisper-Turbo-MIT.txt','licenses\Parakeet-CC-BY-4.0-NOTICE.txt','_internal\transcribe_cpp_native-0.6.0.dist-info\entry_points.txt','_internal\transcribe_cpp_native\_native\transcribe.dll','_internal\transcribe_cpp_native\_native\ggml-vulkan.dll','licenses\transcribe-cpp-native\transcribe_cpp_native-0.6.0.dist-info\licenses\LICENSE')) {
         if (-not (Test-Path -LiteralPath (Join-Path $sourcePath $requiredFile) -PathType Leaf)) {
             throw "Incomplete distribution: $requiredFile"
         }
@@ -34,6 +34,10 @@ try {
             throw 'Release output escaped the intended release directory.'
         }
     }
+    # Only the models Build.ps1 places beside the exe are shipped. Models downloaded later from
+    # Settings > Models (for example by test-running the build) stay out of the release.
+    $bundledModels = @('libneedle.dll','whistle.cact','manifest.json','whisper-large-v3-turbo','parakeet-tdt-0.6b-v3')
+    $skippedModels = [ordered]@{}
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $fileStream = [System.IO.File]::Open($partialPath, [System.IO.FileMode]::Create)
@@ -49,6 +53,11 @@ try {
                 $relativePath.StartsWith('data/', [System.StringComparison]::OrdinalIgnoreCase) -or
                 $file.Extension -in @('.log','.wav','.pem','.key','.pfx','.p12') -or
                 $file.Name -like '.env*') { continue }
+            $parts = $relativePath.Split('/')
+            if ($parts[0] -eq 'models' -and $parts[1] -notin $bundledModels) {
+                $skippedModels[$parts[1]] = $true
+                continue
+            }
             $entryName = 'WhistleDictation/' + $relativePath
             [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
                 $archive, $file.FullName, $entryName, [System.IO.Compression.CompressionLevel]::Optimal
@@ -59,6 +68,7 @@ try {
         $fileStream.Dispose()
     }
     Move-Item -LiteralPath $partialPath -Destination $archivePath -Force
+    foreach ($name in $skippedModels.Keys) { Write-Host "Left out models\$name (not part of the build)" }
     $hash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $([System.IO.Path]::GetFileName($archivePath))" |
         Set-Content -LiteralPath (Join-Path $releasePath 'SHA256SUMS.txt') -Encoding ascii

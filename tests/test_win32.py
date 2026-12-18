@@ -31,6 +31,8 @@ class FakeAPI:
         self.key_held = threading.Event()
         self.released_keys: set[int] = set()
         self.polled_keys: list[int] = []
+        self.caret_position = None
+        self.foreground_focus = None  # what GetGUIThreadInfo(0) reports, when it differs
 
     def foreground(self):
         return self.foreground_hwnd
@@ -41,13 +43,18 @@ class FakeAPI:
     def is_window(self, hwnd):
         return hwnd in self.windows
 
+    def caret(self, _thread):
+        return self.caret_position
+
     def is_child(self, parent, child):
         return parent == 100 and child in {101, 102}
 
     def thread_process(self, hwnd):
         return 7, self.process_ids[hwnd]
 
-    def focused(self, _thread):
+    def focused(self, thread):
+        if thread == 0 and self.foreground_focus is not None:
+            return self.foreground_focus
         return self.focused_hwnd
 
     def modifiers_down(self):
@@ -102,10 +109,44 @@ class NativeBoundaryTests(unittest.TestCase):
     def test_capture_records_foreground_child_and_process(self):
         self.assertEqual(win32.capture_target(), self.target)
 
-    def test_capture_rejects_missing_focused_control(self):
+    def test_window_without_a_focused_control_is_targeted_itself(self):
         self.api.focused_hwnd = 0
-        with self.assertRaisesRegex(win32.NativeError, "No focused"):
-            win32.capture_target()
+        target = win32.capture_target()
+        self.assertEqual(target, win32.FocusTarget(100, 0, 42))
+        win32.insert_text("ok", target)
+        self.assertEqual(len(self.api.sent), 1)
+        self.api.focused_hwnd = 101  # focus reported later inside the same window is fine
+        win32.insert_text("ok", target)
+        self.api.focused_hwnd = 200  # but not a control of another window
+        with self.assertRaisesRegex(win32.NativeError, "focused text field changed"):
+            win32.insert_text("private transcript", target)
+        self.api.focused_hwnd, self.api.foreground_hwnd = 0, 200
+        with self.assertRaisesRegex(win32.NativeError, "active window changed"):
+            win32.insert_text("private transcript", target)
+        self.assertEqual(len(self.api.sent), 2)
+
+    def test_focus_is_read_from_the_foreground_thread_when_the_window_thread_has_none(self):
+        self.api.focused_hwnd, self.api.foreground_focus = 0, 101
+        self.assertEqual(win32.capture_target(), self.target)
+
+    def test_store_app_content_in_another_process_is_a_valid_target(self):
+        self.api.process_ids[101] = 77  # the app's own process, hosted in a frame window
+        target = win32.capture_target()
+        self.assertEqual(target, win32.FocusTarget(100, 101, 42, 77))
+        self.assertEqual(target.focus_pid, 77)
+        win32.insert_text("hello", target)
+        self.assertEqual(len(self.api.sent), 1)
+        self.api.process_ids[101] = 88  # the handle now belongs to something else
+        with self.assertRaisesRegex(win32.NativeError, "changed process"):
+            win32.insert_text("private transcript", target)
+        self.assertEqual(len(self.api.sent), 1)
+
+    def test_caret_position_is_optional(self):
+        self.assertIsNone(win32.caret_position())
+        self.api.caret_position = (640, 300, 318)
+        self.assertEqual(win32.caret_position(), (640, 300, 318))
+        self.api.caret = lambda _thread: (_ for _ in ()).throw(OSError("denied"))
+        self.assertIsNone(win32.caret_position())
 
     def test_capture_rejects_control_from_another_window(self):
         self.api.focused_hwnd = 200

@@ -60,8 +60,15 @@ def test_sound_alike_common_word_is_rewritten_as_documented():
     assert apply_vocabulary("we took a lift home", ["Lyft"]) == "we took a Lyft home"
 
 
-def test_non_ascii_entries_are_never_fuzzy_targets():
-    assert apply_vocabulary("talk to Muller", ["Müller"]) == "talk to Muller"
+def test_accented_entries_are_matched_through_folded_keys():
+    assert apply_vocabulary("talk to Muller", ["Müller"]) == "talk to Müller"
+    assert apply_vocabulary("wir fahren nach munchen", ["München"]) == "wir fahren nach München"
+    assert apply_vocabulary("frag herrn mueller", ["Müller"]) == "frag herrn Müller"
+    assert apply_vocabulary("die strasse ist lang", ["Straße"]) == "die Straße ist lang"
+
+
+def test_entries_in_other_scripts_are_never_fuzzy_targets():
+    assert apply_vocabulary("talk to Ivan", ["Иван"]) == "talk to Ivan"
 
 
 def test_empty_or_unusable_vocabulary_is_a_no_op():

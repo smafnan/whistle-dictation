@@ -14,7 +14,8 @@ models do not belong in a commit.
    checks. Synthetic speech checks are available through `scripts/VerifySpeech.ps1`.
 4. Build with `scripts/Build.ps1`. Keep the complete one-folder output together.
 5. Run the packaged smoke and doctor, then assemble the ZIP with
-   `scripts/PackageRelease.ps1`. Packaging excludes mutable `data/` and generates
+   `scripts/PackageRelease.ps1`. Packaging excludes mutable `data/` and models
+   downloaded into the build folder after the build, and generates
    `SHA256SUMS.txt` alongside the ZIP.
 
 ## Publish

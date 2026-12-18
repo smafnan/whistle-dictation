@@ -121,9 +121,21 @@ class MSG(ctypes.Structure):
 
 @dataclass(frozen=True)
 class FocusTarget:
+    """Where a dictation started: the top-level window, the focused control and their processes.
+
+    focused_hwnd is 0 when Windows reports no focused control for the window (some
+    custom-drawn applications); keystrokes then go to the window itself. Store apps
+    keep their content in a child window of another process, so that process is
+    remembered separately.
+    """
     hwnd: int
     focused_hwnd: int
     process_id: int
+    focused_process_id: int = 0  # 0: the same process as the window
+
+    @property
+    def focus_pid(self) -> int:
+        return self.focused_process_id or self.process_id
 
 
 @dataclass(frozen=True)
@@ -233,6 +245,7 @@ class _Win32API:
             (self.user32, "IsChild", [HWND, HWND], BOOL),
             (self.user32, "GetWindowThreadProcessId", [HWND, ctypes.POINTER(DWORD)], DWORD),
             (self.user32, "GetGUIThreadInfo", [DWORD, ctypes.POINTER(GUITHREADINFO)], BOOL),
+            (self.user32, "ClientToScreen", [HWND, ctypes.POINTER(POINT)], BOOL),
             (self.user32, "GetAsyncKeyState", [ctypes.c_int], ctypes.c_int16),
             (self.user32, "SendInput", [UINT, ctypes.POINTER(INPUT), ctypes.c_int], UINT),
             (self.user32, "RegisterHotKey", [HWND, ctypes.c_int, UINT, UINT], BOOL),
@@ -277,6 +290,25 @@ class _Win32API:
         if info.flags & (0x02 | 0x04 | 0x08 | 0x10):
             raise NativeError("Close the active menu or window move operation before dictating.")
         return int(info.hwndFocus or 0)
+
+    def caret(self, thread_id: int) -> tuple[int, int, int] | None:
+        """Screen position of the text caret as (x, top, bottom) in physical pixels.
+
+        Only applications that use the Win32 caret report one (classic edit controls,
+        Office, Qt); browsers and most modern toolkits draw their own and return None.
+        """
+        info = GUITHREADINFO()
+        info.cbSize = ctypes.sizeof(info)
+        if not self.user32.GetGUIThreadInfo(thread_id, ctypes.byref(info)) or not info.hwndCaret:
+            return None
+        rect = info.rcCaret
+        if rect.bottom <= rect.top:
+            return None
+        top, bottom = POINT(rect.left, rect.top), POINT(rect.left, rect.bottom)
+        if not (self.user32.ClientToScreen(info.hwndCaret, ctypes.byref(top))
+                and self.user32.ClientToScreen(info.hwndCaret, ctypes.byref(bottom))):
+            return None
+        return int(top.x), int(top.y), int(bottom.y)
 
     def modifiers_down(self) -> bool:
         return any(self.user32.GetAsyncKeyState(key) & 0x8000 for key in _MODIFIER_KEYS)
@@ -347,23 +379,41 @@ def capture_target() -> FocusTarget:
     if not root or not api.is_window(root):
         raise NativeError("Select a text field before starting dictation.")
     thread_id, root_pid = api.thread_process(root)
-    focused = api.focused(thread_id)
+    focused = _focus_of(api, thread_id)
     if not focused or not api.is_window(focused):
-        raise NativeError("No focused text destination was found. Select a text field first.")
+        # No focused control is reported (some custom-drawn applications): keystrokes
+        # still reach the window, and the window itself is checked before inserting.
+        target = FocusTarget(root, 0, root_pid)
+        ensure_target(target)
+        return target
     if focused != root and not api.is_child(root, focused):
         raise NativeError("The focused control does not belong to the active window.")
-    _, process_id = api.thread_process(focused)
-    if process_id != root_pid:
-        raise NativeError("The focused control changed process while capturing the target.")
-    target = FocusTarget(root, focused, process_id)
+    _, focused_pid = api.thread_process(focused)
+    # A Store app shows its content in a child window that belongs to the app's own process.
+    target = FocusTarget(root, focused, root_pid, 0 if focused_pid == root_pid else focused_pid)
     ensure_target(target)
     return target
+
+
+def _focus_of(api, thread_id: int) -> int:
+    """Focused control of the window's thread, or of the foreground thread when that one has none."""
+    return api.focused(thread_id) or api.focused(0)
+
+
+def caret_position() -> tuple[int, int, int] | None:
+    """(x, top, bottom) of the text caret on screen in physical pixels, or None when unknown."""
+    try:
+        api = _get_api()
+        position = api.caret(0)
+    except Exception:
+        return None
+    return position
 
 
 def ensure_target(target: FocusTarget) -> None:
     """Fail closed if the foreground window, child focus, or process changed."""
     api = _get_api()
-    if not api.is_window(target.hwnd) or not api.is_window(target.focused_hwnd):
+    if not api.is_window(target.hwnd) or (target.focused_hwnd and not api.is_window(target.focused_hwnd)):
         raise NativeError("The original text destination has closed; text insertion was stopped.")
     foreground = api.foreground()
     if not foreground or api.root(foreground) != target.hwnd:
@@ -371,12 +421,18 @@ def ensure_target(target: FocusTarget) -> None:
     thread_id, process_id = api.thread_process(target.hwnd)
     if process_id != target.process_id:
         raise NativeError("The original window changed process; text insertion was stopped.")
-    if api.focused(thread_id) != target.focused_hwnd:
+    focused = _focus_of(api, thread_id)
+    if not target.focused_hwnd:
+        # No control was known at the start: accept the window itself or one of its children.
+        if focused and focused != target.hwnd and not api.is_child(target.hwnd, focused):
+            raise NativeError("The focused text field changed; text insertion was stopped.")
+        return
+    if focused != target.focused_hwnd:
         raise NativeError("The focused text field changed; text insertion was stopped.")
     if target.focused_hwnd != target.hwnd and not api.is_child(target.hwnd, target.focused_hwnd):
         raise NativeError("The original text field moved to another window.")
     _, focused_pid = api.thread_process(target.focused_hwnd)
-    if focused_pid != target.process_id:
+    if focused_pid != target.focus_pid:
         raise NativeError("The text field changed process; text insertion was stopped.")
 
 

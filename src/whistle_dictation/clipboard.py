@@ -27,7 +27,19 @@ from .win32 import INPUT, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, NativeErr
 
 CF_UNICODETEXT = 13
 VK_CONTROL = 0x11
+VK_SHIFT = 0x10
+VK_INSERT = 0x2D
 VK_V = 0x56
+KEYEVENTF_EXTENDEDKEY = 0x0001
+# The keystroke that pastes. Ctrl+V suits nearly every application; some terminals want
+# Ctrl+Shift+V or Shift+Insert (Insert is an extended key, or it would be numeric-pad 0).
+PASTE_KEYS = {
+    "paste": ((VK_CONTROL, 0), (VK_V, 0), (VK_V, KEYEVENTF_KEYUP), (VK_CONTROL, KEYEVENTF_KEYUP)),
+    "paste_ctrl_shift_v": ((VK_CONTROL, 0), (VK_SHIFT, 0), (VK_V, 0), (VK_V, KEYEVENTF_KEYUP),
+                           (VK_SHIFT, KEYEVENTF_KEYUP), (VK_CONTROL, KEYEVENTF_KEYUP)),
+    "paste_shift_insert": ((VK_SHIFT, 0), (VK_INSERT, KEYEVENTF_EXTENDEDKEY),
+                           (VK_INSERT, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP), (VK_SHIFT, KEYEVENTF_KEYUP)),
+}
 # Handle-based formats (bitmaps, palettes, metafiles, owner display, private GDI).
 _HANDLE_FORMATS = {2, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E, *range(0x300, 0x400)}
 # Microsoft "Cloud Clipboard and Clipboard History Formats".
@@ -170,8 +182,11 @@ def send_keys(target: win32.FocusTarget, keys: tuple[tuple[int, int], ...]) -> N
         raise NativeError(f"Windows rejected the keystroke: {api.input_error()}.")
 
 
-def paste_text(text: str, target: win32.FocusTarget, api=None) -> Callable[[], None]:
-    """Paste text into the original field; returns a restore() to call after a short delay."""
+def paste_text(text: str, target: win32.FocusTarget, api=None, keys=None) -> Callable[[], None]:
+    """Paste text into the original field; returns a restore() to call after a short delay.
+
+    `keys` is the paste keystroke (one of PASTE_KEYS); Ctrl+V when omitted.
+    """
     list(win32._unicode_chunks(text))  # same single-line validation as typing
     api = api or _get_clipboard()
     win32._wait_for_modifiers(target, 1.5)
@@ -191,7 +206,7 @@ def paste_text(text: str, target: win32.FocusTarget, api=None) -> Callable[[], N
         finally:
             api.close()
         ours = api.sequence()
-        send_keys(target, ((VK_CONTROL, 0), (VK_V, 0), (VK_V, KEYEVENTF_KEYUP), (VK_CONTROL, KEYEVENTF_KEYUP)))
+        send_keys(target, keys or PASTE_KEYS["paste"])
     except Exception:
         if replaced:  # never leave the transcript in place of the user's clipboard
             try:

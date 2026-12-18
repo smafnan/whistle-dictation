@@ -2,93 +2,80 @@
 from __future__ import annotations
 
 import math
+import re
 import sys
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QEvent, QPoint, QPointF, QProcess, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
-    QHeaderView, QPushButton, QScrollArea, QSlider, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget,
+    QHeaderView, QScrollArea, QSlider, QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget,
     QVBoxLayout, QWidget,
 )
 
 from . import models
 from .audio import input_devices
 from .config import Settings
+from .keyhook import canonical_shortcut, capture_key, is_single_key, key_from_vkey, parse_key
+from . import motion
+from .plate import Plate
+from .theme import DARK, ICE, PILL, stylesheet
+from . import theme as _theme
+from .widgets import (Choice, Curtain, GlowButton, KeyCap, NavButton, NavRail, Number, OneLine, StatNumber, blend,
+                      faded, tint_title_bar)
 
-STYLE = """
-QWidget { background: #111820; color: #edf3f8; font-family: 'Segoe UI'; font-size: 14px; }
-QMainWindow, QDialog { background: #111820; }
-QLabel#eyebrow { color: #74dbca; font-size: 12px; font-weight: 700; }
-QLabel#title { font-size: 32px; font-weight: 700; }
-QLabel#muted { color: #9aafc1; }
-QFrame#card { background: #1b2531; border: 1px solid #2a3949; border-radius: 12px; }
-QFrame#card QLabel { background: transparent; }
-QPushButton { background: #263746; border: 1px solid #3d5368; border-radius: 7px; padding: 10px 16px; }
-QPushButton:hover { background: #334b5e; }
-QPushButton:disabled { color: #697b8c; background: #1d2933; border-color: #293b49; }
-QPushButton#primary { background: #74dbca; color: #112522; border: none; font-weight: 600; }
-QPushButton#primary:hover { background: #91e9db; }
-QPlainTextEdit, QLineEdit, QComboBox, QSpinBox { background: #18232e; border: 1px solid #3d5368;
- border-radius: 6px; padding: 8px; selection-background-color: #3b786e; }
-QPlainTextEdit { padding: 12px; }
-QCheckBox { spacing: 8px; }
-QMenu { background: #1b2531; border: 1px solid #3d5368; }
-QMenu::item { padding: 8px 20px; }
-QMenu::item:selected { background: #334b5e; }
-QTabWidget::pane { border: 1px solid #2a3949; border-radius: 8px; top: -1px; }
-QTabBar::tab { background: #18232e; color: #9aafc1; border: 1px solid #2a3949; padding: 7px 14px;
- margin-right: 2px; border-top-left-radius: 6px; border-top-right-radius: 6px; }
-QTabBar::tab:selected { background: #1b2531; color: #edf3f8; border-bottom-color: #1b2531; }
-QCheckBox::indicator { width: 15px; height: 15px; border: 1px solid #6b8399; border-radius: 4px;
- background: #18232e; }
-QCheckBox::indicator:checked { background: #74dbca; border-color: #74dbca; }
-QCheckBox::indicator:disabled { border-color: #33475a; background: #141d26; }
-QCheckBox:disabled { color: #697b8c; }
-QListWidget { background: #18232e; border: 1px solid #3d5368; border-radius: 6px; padding: 4px; }
-QListWidget::item { padding: 4px 6px; border-radius: 4px; }
-QListWidget::item:selected { background: #2f5d57; color: #edf3f8; }
-QTableWidget { background: #18232e; border: 1px solid #3d5368; border-radius: 6px; gridline-color: #2a3949;
- selection-background-color: #2f5d57; selection-color: #edf3f8; }
-QHeaderView::section { background: #1b2531; color: #9aafc1; border: none; border-bottom: 1px solid #2a3949;
- padding: 6px 8px; }
-QSlider::groove:horizontal { height: 6px; background: #2a3949; border-radius: 3px; }
-QSlider::sub-page:horizontal { background: #3b786e; border-radius: 3px; }
-QSlider::handle:horizontal { background: #74dbca; width: 16px; margin: -5px 0; border-radius: 8px; }
-QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }
-"""
+VK_ESCAPE = 0x1B
+
+STYLE = stylesheet(DARK)  # default sheet; the controller applies the theme chosen in Settings
 
 
-def tray_icon(color: str = "#74dbca") -> QIcon:
+def tray_icon(color: str = DARK.accent) -> QIcon:
+    """A ring of sand around a still centre, on the night plate."""
     pixmap = QPixmap(64, 64)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setBrush(QColor("#16232e"))
+    painter.setBrush(QColor(PILL))
     painter.setPen(Qt.PenStyle.NoPen)
-    painter.drawRoundedRect(2, 2, 60, 60, 16, 16)
+    painter.drawRoundedRect(2, 2, 60, 60, 18, 18)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(QPen(QColor(color), 6.5))
+    painter.drawEllipse(QPointF(32, 32), 16.5, 16.5)
+    painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(QColor(color))
-    for i, height in enumerate((14, 26, 38, 26, 14)):
-        painter.drawRoundedRect(13 + i * 8, (64 - height) // 2, 5, height, 2, 2)
+    painter.drawEllipse(QPointF(32, 32), 5.5, 5.5)
     painter.end()
     return QIcon(pixmap)
 
 
 class LevelMeter(QWidget):
-    """Five bars showing the live microphone level; red while the input is clipping."""
+    """The pill's ribbon of sand: grains thrown about by the voice, like the plate in the window.
 
-    BARS = 5
+    "level" follows the microphone, "dots" sends a wave along the row while the text is
+    written, and "check" lets the grains settle into a tick.
+    """
+
+    GRAINS = 26
 
     def __init__(self):
         super().__init__()
-        self.setFixedSize(54, 26)
+        self.setFixedSize(66, 28)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self._level = 0.0
         self._clipping = False
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self._phase = 0.0
+        self._tick = 0.0  # 0: a row of grains, 1: the grains have formed a tick
+        self.mode = "level"  # "level", "dots" or "check"
+        self.color = QColor(DARK.accent)
+        self.rest = QColor(DARK.border_strong)
+        # Every grain swings at its own pace, so the ribbon looks like sand and not like a drawn curve.
+        self._pace = [5.0 + 6.0 * ((index * 7919) % 97) / 97 for index in range(self.GRAINS)]
+        self._start = [math.tau * ((index * 104729) % 89) / 89 for index in range(self.GRAINS)]
 
     @staticmethod
     def scale(rms: float) -> float:
@@ -99,137 +86,640 @@ class LevelMeter(QWidget):
 
     def set_level(self, rms: float, clipping: bool = False) -> None:
         target = self.scale(rms)
-        # Rise instantly, fall gently, so the bars read as a meter rather than flicker.
+        # Rise instantly, fall gently, so the sand reads as a meter rather than flicker.
         self._level = target if target > self._level else self._level * 0.6 + target * 0.4
         self._clipping = clipping
         self.update()
+
+    def advance(self, seconds: float = 0.04) -> None:
+        """One animation step; called by the pill's timer while it is visible."""
+        self._phase += seconds
+        goal = 1.0 if self.mode == "check" else 0.0
+        self._tick += (goal - self._tick) * min(1.0, 14.0 * seconds)
+        self.update()
+
+    def _tick_point(self, along: float, width: float, middle: float) -> QPointF:
+        """The point `along` (0..1) the tick's two strokes."""
+        start, corner, end = (QPointF(width * 0.30, middle + 1), QPointF(width * 0.44, middle + 7),
+                              QPointF(width * 0.72, middle - 7))
+        if along < 0.36:
+            return start + (corner - start) * (along / 0.36)
+        return corner + (end - corner) * ((along - 0.36) / 0.64)
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        lit = "#ff7979" if self._clipping else "#74dbca"
-        for index in range(self.BARS):
-            threshold = (index + 0.5) / self.BARS
-            height = 6 + index * 5
-            painter.setBrush(QColor(lit if self._level >= threshold else "#33475a"))
-            painter.drawRoundedRect(index * 11, self.height() - height, 7, height, 2, 2)
+        width, middle = self.width(), self.height() / 2
+        reach = middle - 3.0
+        lit = QColor(DARK.danger) if self._clipping and self.mode == "level" else self.color
+        tick = self._tick if motion.clock().enabled else (1.0 if self.mode == "check" else 0.0)
+        for index in range(self.GRAINS):
+            along = index / (self.GRAINS - 1)
+            x, y, heat = 3.0 + along * (width - 6.0), middle, 0.0
+            if self.mode == "dots":  # a swell travels along the row; without animation it stands in the middle
+                head = (self._phase * 0.9) % 1.3 - 0.15 if motion.clock().enabled else 0.5
+                heat = math.exp(-((along - head) / 0.14) ** 2)
+                y = middle - heat * reach * 0.85
+            elif self.mode == "level":  # loops and still points, like a string that sounds
+                loop = 0.28 + 0.72 * abs(math.sin(math.pi * 2.5 * along))
+                swing = math.sin(self._phase * self._pace[index] + self._start[index])
+                y = middle + swing * loop * reach * self._level
+                heat = min(1.0, abs(swing) * self._level * 1.4 + (0.35 if self._level > 0.04 else 0.0))
+            if tick > 0.001:
+                goal = self._tick_point(along, width, middle)
+                x, y, heat = motion.mix(x, goal.x(), tick), motion.mix(y, goal.y(), tick), max(heat, tick)
+            painter.setBrush(blend(self.rest, lit, heat))
+            size = 1.25 + 0.85 * heat
+            painter.drawEllipse(QPointF(x, y), size, size)
         painter.end()
 
 
 class Indicator(QWidget):
+    """The floating pill: quiet, never focused, placed by the text cursor or at a screen edge.
+
+    It floats over other applications, so it is always dark, whatever theme the windows
+    use. `activity` reports what it is showing, so the window's plate can show the same.
+    """
+
+    activity = Signal(str)  # "listening", "handsfree", "working", "done", "problem" or "idle"
+
+    STATES = {  # state -> (rim colour, ribbon mode)
+        "listening": (DARK.accent, "level"), "handsfree": (ICE, "level"),
+        "working": (DARK.faint, "dots"), "done": (DARK.success, "check"), "info": (DARK.faint, "level"),
+        "problem": (DARK.danger, "level"),
+    }
+
     def __init__(self):
         super().__init__(None, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint |
                          Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setFixedSize(430, 58)
-        self.setStyleSheet("background: #1b2531; border: 1px solid #74dbca; border-radius: 12px;")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setFixedHeight(48)
         self.label = QLabel()
-        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.label.setStyleSheet("border: none; color: #edf3f8; background: transparent;")
+        self.label.setStyleSheet(f"color: {DARK.text}; background: transparent; font-size: 14px; font-weight: 600;")
+        self.chip = QLabel()
+        self.chip.setStyleSheet(f"color: {DARK.accent}; background: rgba(255, 197, 90, 0.14);"
+                                " border: 1px solid rgba(255, 197, 90, 0.5); border-radius: 10px; padding: 0 8px;"
+                                " font-size: 11px; font-weight: 700;")
+        self.chip.setFixedHeight(20)
+        self.chip.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.chip.hide()
         self.meter = LevelMeter()
-        self.meter.setStyleSheet("border: none; background: transparent;")
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(16, 6, 16, 6)
+        layout.setContentsMargins(18, 0, 18, 0)
+        layout.setSpacing(11)
         layout.addWidget(self.meter)
         layout.addWidget(self.label, 1)
-        self.position = "bottom"
+        layout.addWidget(self.chip, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.position = "bottom"  # "caret", "bottom", "top" or "off"
+        self.state = "info"
+        self._border = QColor(DARK.faint)
+        self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._timer.setInterval(motion.FRAME_MS)
+        self._timer.timeout.connect(self._frame)
+        self._hide_timer = QTimer(self)
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.timeout.connect(self._expire)
+        self._after = None
+        self._screen = None
+        self._anchor: QPoint | None = None
+        self._home: QPoint | None = None  # where the pill rests; it slides the last few pixels there
+        self._pop = motion.Spring(1.0, stiffness=330, damping=26)
+        self._last_frame = 0.0
+        self._announced = "idle"
 
-    def display(self, text: str, screen, *, meter: bool = False) -> None:
-        """Show the overlay without taking focus; position "off" keeps it hidden."""
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(2.5, 2.5, -2.5, -2.5)
+        round_ = rect.height() / 2
+        ground = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+        ground.setColorAt(0.0, QColor(16, 23, 66, 246))
+        ground.setColorAt(1.0, QColor(6, 8, 26, 246))
+        heard = self.meter._level if self.meter.mode == "level" and self.meter.isVisible() else 0.0
+        painter.setBrush(ground)
+        painter.setPen(QPen(faded(self._border, 0.16 + 0.5 * heard), 4.0))  # the rim swells with the voice
+        painter.drawRoundedRect(rect, round_, round_)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(self._border, 1.3))
+        painter.drawRoundedRect(rect, round_, round_)
+        painter.end()
+
+    def set_state(self, state: str) -> None:
+        self.state = state if state in self.STATES else "info"
+        border, mode = self.STATES[self.state]
+        self._border = QColor(border)
+        self.meter.mode = mode
+        self.meter.color = QColor(border if self.state in ("done", "handsfree") else DARK.accent)
+        self.update()
+
+    def _announce(self, state: str) -> None:
+        state = "idle" if state == "info" else state
+        if state != self._announced:
+            self._announced = state
+            self.activity.emit(state)
+
+    @property
+    def shown(self) -> str:
+        """What the pill last reported: "idle" while it shows nothing or only a hint."""
+        return self._announced
+
+    def hide(self) -> None:
+        super().hide()
+        self._hide_timer.stop()  # also when the pill is switched off and was never on screen
+        self._after = None
+        self._announce("idle")
+
+    def _frame(self) -> None:
+        now = time.perf_counter()
+        seconds, self._last_frame = min(0.05, max(0.0, now - self._last_frame)), now
+        self.meter.advance(seconds)
+        if self._pop.value != self._pop.target or self._pop.velocity:
+            self._pop.step(seconds)
+            self._show_pop()
+        self.update()
+
+    def _show_pop(self) -> None:
+        """The pill fades in and slides the last few pixels into place."""
+        arrived = min(1.0, max(0.0, self._pop.value))
+        self.setWindowOpacity(arrived)
+        if self._home is not None:
+            rise = round((1.0 - self._pop.value) * (-12 if self.position == "top" else 12))
+            self.move(self._home.x(), self._home.y() + rise)
+
+    def _rest_at(self, x: int, y: int) -> None:
+        self._home = QPoint(x, y)
+        rise = round((1.0 - self._pop.value) * (-12 if self.position == "top" else 12))
+        self.move(x, y + rise)
+
+    @property
+    def temporary(self) -> bool:
+        """True while a short-lived message (such as the "inserted" tick) is on screen."""
+        return self._hide_timer.isActive()
+
+    def set_language(self, code: str | None) -> None:
+        """The small badge: the language just written, or the languages being listened for."""
+        changed = (code or "").upper() != self.chip.text()
+        self.chip.setText((code or "").upper())
+        self.chip.setVisible(bool(code))
+        if changed and self.isVisible():
+            self._fit()
+
+    def display(self, text: str, screen, *, meter: bool = False, state: str | None = None,
+                anchor: QPoint | None = None, language: str | None = None, hide_after_ms: int = 0,
+                after=None) -> None:
+        """Show the pill without taking focus; position "off" keeps it hidden.
+
+        With hide_after_ms the pill is temporary: when the time is up it calls
+        `after` (for example to go back to the hands-free state) or hides.
+        """
         self.label.setText(text)
-        self.meter.setVisible(meter)
+        self.set_state(state or ("listening" if meter else "info"))
+        self.meter.setVisible(meter or self.state in ("working", "done"))
         if not meter:
             self.meter.set_level(0.0)
+        self.set_language(language)
+        self._hide_timer.stop()
+        self._after = after if hide_after_ms else None
+        self._screen, self._anchor = screen, anchor
+        self._announce(self.state)
         if self.position == "off":
-            self.hide()
+            QWidget.hide(self)
+            if hide_after_ms:  # nothing to see, but the message still ends, and the plate follows it
+                self._after = after
+                self._hide_timer.start(hide_after_ms)
             return
-        area = screen.availableGeometry()
-        top = area.top() + 28 if self.position == "top" else area.bottom() - self.height() - 28
-        self.move(area.center().x() - self.width() // 2, top)
+        arriving = not self.isVisible()
+        if arriving:
+            self._pop.snap(1.0)
+            if motion.clock().enabled:
+                self._pop.value = 0.0
+        self._fit()
         self.show()
+        self._show_pop()
+        self._last_frame = time.perf_counter()
+        if motion.clock().enabled:  # without animation the ribbon still shows the level, but nothing moves by itself
+            self._timer.start()
+        if hide_after_ms:
+            self._hide_timer.start(hide_after_ms)
+
+    def set_text(self, text: str) -> None:
+        """Change the words of a pill that is already showing, keeping it the right width and place."""
+        if text == self.label.text():
+            return
+        self.label.setText(text)
+        if self.isVisible():
+            self._fit()
+
+    def _fit(self) -> None:
+        self.layout().activate()
+        self.setFixedWidth(max(150, min(620, self.sizeHint().width() + 8)))
+        if self._screen is not None:
+            self._place(self._screen, self._anchor)
+
+    def _expire(self) -> None:
+        after, self._after = self._after, None
+        if after is not None:
+            after()
+        else:
+            self.hide()
+
+    def _place(self, screen, anchor: QPoint | None) -> None:
+        if anchor is not None and self.position == "caret":
+            area = (QGuiApplication.screenAt(anchor) or screen).availableGeometry()
+            x = min(max(area.left() + 8, anchor.x() + 14), area.right() - self.width() - 8)
+            y = anchor.y() + 12
+            if y + self.height() > area.bottom() - 8:  # no room below the caret: go above the line
+                y = anchor.y() - self.height() - 30
+            self._rest_at(x, max(area.top() + 8, y))
+            return
+        cursor_screen = QGuiApplication.screenAt(QCursor.pos()) if QGuiApplication.instance() else None
+        area = (cursor_screen or screen).availableGeometry()
+        top = area.top() + 28 if self.position == "top" else area.bottom() - self.height() - 28
+        self._rest_at(area.center().x() - self.width() // 2, top)
+
+    def hideEvent(self, event) -> None:
+        self._timer.stop()  # no animation work while nothing is on screen
+        self._hide_timer.stop()
+        self._after = None
+        super().hideEvent(event)
+
+
+def pretty_key(spec: str) -> str:
+    """ "RightCtrl" reads better as "Right Ctrl"; chords such as Ctrl+Alt+D stay as they are."""
+    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", spec) if "+" not in spec else spec
+
+
+def _restyle(widget: QWidget, name: str) -> None:
+    """Switch a widget to another named style from the theme (colours live in theme.py only)."""
+    if widget.objectName() != name:
+        widget.setObjectName(name)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+
+
+def compact_number(value: float) -> str:
+    """412, 18.2k, 1.28M: statistics that still fit a small tile."""
+    value = float(value)
+    if value >= 999_500:
+        return f"{value / 1_000_000:.2f}".rstrip("0").rstrip(".") + "M"
+    if value >= 10_000:
+        return f"{value / 1000:.1f}".rstrip("0").rstrip(".") + "k"
+    return f"{value:,.0f}"
+
+
+class _WhenEnabledButton(GlowButton):
+    """A button that is only on screen while it can be used (Cancel, Retry engine)."""
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.EnabledChange:
+            self.setVisible(self.isEnabled())
+
+
+class _PracticeBox(QPlainTextEdit):
+    """A text box that asks for its minimum height and takes whatever room is left.
+
+    A plain text box prefers about 190 px, which pushed the first-run guide below the
+    fold of the default window.
+    """
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        hint.setHeight(max(self.minimumHeight(), 60))
+        return hint
+
+
+class _Dialog(QDialog):
+    """A dialog whose title bar takes the colour of its page."""
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        tint_title_bar(self, _theme.active())
+
+
+def _card() -> tuple[QFrame, QVBoxLayout]:
+    card = QFrame()
+    card.setObjectName("card")
+    layout = QVBoxLayout(card)
+    layout.setContentsMargins(20, 16, 20, 16)
+    layout.setSpacing(6)
+    return card, layout
 
 
 class MainWindow(QMainWindow):
+    """The hub: a sidebar, a home page with the shortcut and local statistics, and history.
+
+    Until the first-run guide is finished the home page shows it in place of the
+    statistics: the key, the languages and a box to try dictation in.
+    """
+
+    languages_chosen = Signal(list)  # language codes ticked in the first-run guide
+
+    LAST_EMPTY = "Your latest dictation appears here."
+    LAST_LIMIT = 240  # characters shown on the home card; History keeps the full text
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Whistle Dictation")
         self.setWindowIcon(tray_icon())
-        self.resize(860, 760)
-        self.setMinimumSize(680, 600)
+        self.resize(980, 720)
+        self.setMinimumSize(820, 600)
         container = QWidget()
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(32, 28, 32, 28)
-        layout.setSpacing(18)
-        eyebrow = QLabel("LOCAL VOICE · WINDOWS")
-        eyebrow.setObjectName("eyebrow")
-        layout.addWidget(eyebrow)
-        title = QLabel("Speak into any textbox.")
+        outer = QHBoxLayout(container)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        sidebar = NavRail()
+        sidebar.setFixedWidth(204)
+        side = QVBoxLayout(sidebar)
+        side.setContentsMargins(14, 24, 14, 18)
+        side.setSpacing(4)
+        brand = QLabel("Whistle")
+        brand.setObjectName("display")
+        tagline = QLabel("Dictation on this PC")
+        tagline.setObjectName("faint")
+        for label in (brand, tagline):
+            label.setContentsMargins(10, 0, 0, 0)
+            side.addWidget(label)
+        side.addSpacing(22)
+        self.nav_home = NavButton("Home")
+        self.nav_history = NavButton("History")
+        for button in (self.nav_home, self.nav_history):
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            side.addWidget(button)
+        sidebar.follow([self.nav_home, self.nav_history])
+        self.settings_button = NavButton("Settings")
+        self.check_button = NavButton("Quick check…")
+        self.check_button.setToolTip("Test your key, the microphone and writing into a text field.")
+        self.voice_button = NavButton("Compare models…")
+        self.voice_button.setToolTip("Read a few sentences and see which speech model hears you best.")
+        for button in (self.settings_button, self.check_button, self.voice_button):
+            side.addWidget(button)
+        side.addStretch()
+        self.privacy_title = QLabel("● On this PC")
+        self.privacy_title.setObjectName("success")
+        self.privacy = QLabel("Nothing leaves this computer.")
+        self.privacy.setObjectName("faint")
+        self.privacy.setWordWrap(True)
+        for label in (self.privacy_title, self.privacy):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setContentsMargins(10, 0, 0, 0)
+            side.addWidget(label)
+        outer.addWidget(sidebar)
+
+        self.pages = QStackedWidget()
+        outer.addWidget(self.pages, 1)
+        self.pages.addWidget(self._home_page())
+        self.pages.addWidget(self._history_page())
+        self.nav_home.clicked.connect(lambda: self.pages.setCurrentIndex(0))
+        self.nav_history.clicked.connect(lambda: self.pages.setCurrentIndex(1))
+        self.nav_home.setChecked(True)
+        self._curtain = Curtain(self.pages)  # a page arrives by fading in
+        self.pages.currentChanged.connect(lambda _index: self._curtain.sweep())
+        self.setCentralWidget(container)
+        self.quitting = False
+
+    def show_activity(self, state: str) -> None:
+        """What is happening now, drawn by the sand: idle, loading, listening, handsfree, working, done, problem."""
+        self.plate.set_state(state)
+
+    def show_level(self, level: float) -> None:
+        """Microphone level, 0..1: how hard the voice shakes the plate."""
+        self.plate.set_level(level)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        tint_title_bar(self, _theme.active())
+        self._curtain.sweep()
+
+    PAGE_WIDTH, PLATE_HEIGHT = 1120, 520  # the home page and its plate grow no larger than this
+
+    def _home_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(36, 26, 36, 20)
+        layout.setSpacing(14)
+        headline = QHBoxLayout()
+        headline.setSpacing(14)
+        self.hint_before = QLabel("Hold")
+        self.hint_before.setObjectName("title")
+        self.keycap = KeyCap("Right Ctrl")
+        self.hint_after = QLabel("and speak.")
+        self.hint_after.setObjectName("title")
+        for widget in (self.hint_before, self.keycap, self.hint_after):
+            headline.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
+        headline.addStretch()
+        layout.addLayout(headline)
+        self.subtitle = QLabel()
+        self.subtitle.setObjectName("muted")
+        self.subtitle.setWordWrap(True)
+        layout.addWidget(self.subtitle)
+
+        # The plate shows what the app is doing, so the words that say it sit on the plate.
+        # It is dark in both themes; what lies on it uses the dark palette's colours.
+        self.plate = Plate()
+        on_plate = QVBoxLayout(self.plate)
+        on_plate.setContentsMargins(24, 16, 18, 16)
+        on_plate.addStretch(1)
+        foot = QHBoxLayout()
+        foot.setSpacing(10)
+        words = QVBoxLayout()
+        words.setSpacing(2)
+        self.status = QLabel("Preparing speech engine…")
+        self.status.setObjectName("heading")
+        self.status.setWordWrap(True)
+        self.status.setStyleSheet(f"color: {DARK.text}; background: transparent;")
+        self.shortcut = OneLine(DARK.muted)
+        self.shortcut.setObjectName("muted")
+        words.addWidget(self.status)
+        words.addWidget(self.shortcut)
+        foot.addLayout(words, 1)
+        self.cancel_button = _WhenEnabledButton("Cancel")
+        self.retry_button = _WhenEnabledButton("Retry engine")
+        self.preview_button = GlowButton("Test microphone")
+        self.preview_button.setObjectName("primary")
+        for button in (self.cancel_button, self.retry_button, self.preview_button):
+            button.fixed_palette = DARK
+            foot.addWidget(button, 0, Qt.AlignmentFlag.AlignBottom)
+        on_plate.addLayout(foot)
+        layout.addWidget(self.plate, 100)
+
+        # Two plain widgets, one shown at a time. A stacked widget would stay as tall
+        # as the hidden guide and make the everyday page scroll for nothing.
+        self.welcome = self._welcome_card()
+        self.usual = QWidget()
+        usual_layout = QVBoxLayout(self.usual)
+        usual_layout.setContentsMargins(0, 4, 0, 0)
+        usual_layout.setSpacing(10)
+        stats = QHBoxLayout()
+        stats.setSpacing(18)
+        self.stat_values: dict[str, StatNumber] = {}
+        for key, caption in (("today", "words today"), ("total", "words so far"),
+                             ("wpm", "words a minute"), ("saved", "minutes saved")):
+            value = StatNumber(caption, compact_number)
+            self.stat_values[key] = value
+            stats.addWidget(value, 1)
+        usual_layout.addLayout(stats)
+        usual_layout.addSpacing(4)
+        usual_layout.addWidget(_section("Last dictation"))
+        self.last_text = QLabel(self.LAST_EMPTY)
+        self.last_text.setObjectName("muted")
+        self.last_text.setWordWrap(True)
+        self.last_text.setTextFormat(Qt.TextFormat.PlainText)  # dictated text is never markup
+        self.last_text.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.last_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        usual_layout.addWidget(self.last_text)
+        layout.addWidget(self.welcome, 100)
+        layout.addWidget(self.usual)
+        self.set_onboarding(False)
+        note = QLabel("Closing this window keeps dictation in the tray. Use the tray menu to quit.")
+        note.setObjectName("faint")
+        layout.addWidget(note)
+        layout.addStretch(1)  # a tall window leaves room below; the plate and the text keep their shape
+        # In a very wide window the page stays this wide, in the middle: the plate would thin
+        # out and the lines of text would get too long to read.
+        page.setMaximumWidth(self.PAGE_WIDTH)
+        self.home_page = page
+        holder = QWidget()
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        row.addStretch(1)
+        row.addWidget(page, 10000)
+        row.addStretch(1)
+        area = QScrollArea()  # a small window scrolls; nothing is squashed or cut off
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setWidget(holder)
+        return area
+
+    def _welcome_card(self) -> QFrame:
+        from .language import LANGUAGE_NAMES
+
+        card, layout = _card()
+        card.setObjectName("welcome")
+        layout.setSpacing(10)
+        heading = QLabel("Three things and you are set")
+        heading.setObjectName("heading")
+        layout.addWidget(heading)
+
+        def step(number: int, text: str) -> QHBoxLayout:
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            badge = QLabel(str(number))
+            badge.setObjectName("step")
+            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            row.addWidget(badge)
+            label = QLabel(text)
+            label.setWordWrap(True)
+            row.addWidget(label, 1)
+            return row
+
+        key_row = step(1, "This is your dictation key. Hold it and speak; let go and the words are written.")
+        self.welcome_key = KeyCap("Right Ctrl")
+        self.welcome_change = GlowButton("Change…")
+        key_row.insertWidget(1, self.welcome_key)
+        key_row.addWidget(self.welcome_change)
+        layout.addLayout(key_row)
+
+        layout.addLayout(step(2, "Tick every language you dictate in. With several, just speak: "
+                                 "each dictation is written in the language you used."))
+        grid = QGridLayout()
+        grid.setContentsMargins(32, 0, 0, 0)
+        grid.setHorizontalSpacing(16)
+        self.welcome_languages: dict[str, QCheckBox] = {}
+        for index, (code, name) in enumerate(LANGUAGE_NAMES.items()):
+            box = QCheckBox(name)
+            box.clicked.connect(self._welcome_languages_clicked)
+            self.welcome_languages[code] = box
+            grid.addWidget(box, index // 4, index % 4)
+        layout.addLayout(grid)
+
+        layout.addLayout(step(3, "Try it: click in the box, hold your key and say a sentence."))
+        self.practice = _PracticeBox()
+        self.practice.setPlaceholderText("Your words appear here. It works the same in any other application.")
+        self.practice.setMinimumHeight(84)
+        layout.addWidget(self.practice, 1)
+        buttons = QHBoxLayout()
+        self.welcome_check = GlowButton("Run a quick check…")
+        self.welcome_done = GlowButton("Done")
+        self.welcome_done.setObjectName("primary")
+        buttons.addWidget(self.welcome_check)
+        buttons.addStretch()
+        buttons.addWidget(self.welcome_done)
+        layout.addLayout(buttons)
+        self.welcome_check.clicked.connect(lambda: self.check_button.click())
+        self.welcome_change.clicked.connect(lambda: self.settings_button.click())
+        return card
+
+    def _welcome_languages_clicked(self) -> None:
+        chosen = [code for code, box in self.welcome_languages.items() if box.isChecked()]
+        if not chosen:  # at least one language: put the tick back
+            self.sender().setChecked(True)
+            return
+        self.languages_chosen.emit(chosen)
+
+    def set_onboarding(self, active: bool) -> None:
+        """Show the first-run guide in place of the statistics, or put the statistics back."""
+        self._onboarding = bool(active)
+        self.welcome.setVisible(self._onboarding)
+        self.usual.setVisible(not self._onboarding)
+        self.plate.setMaximumHeight(150 if self._onboarding else self.PLATE_HEIGHT)  # the guide needs the room
+
+    @property
+    def onboarding(self) -> bool:
+        return self._onboarding
+
+    def _history_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(36, 30, 36, 26)
+        layout.setSpacing(14)
+        title = QLabel("History")
         title.setObjectName("title")
         layout.addWidget(title)
-        subtitle = QLabel("Click your textbox, hold the shortcut while you speak, then let go. "
-                          "A quick tap keeps recording until you press it again.")
-        subtitle.setObjectName("muted")
-        subtitle.setWordWrap(True)
-        layout.addWidget(subtitle)
-        card = QFrame()
-        card.setObjectName("card")
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(18, 15, 18, 15)
-        self.status = QLabel("Preparing speech engine…")
-        self.status.setWordWrap(True)
-        self.shortcut = QLabel()
-        self.shortcut.setObjectName("muted")
-        self.shortcut.setWordWrap(True)
-        card_layout.addWidget(self.status)
-        card_layout.addWidget(self.shortcut)
-        layout.addWidget(card)
-        actions = QHBoxLayout()
-        self.preview_button = QPushButton("Test microphone")
-        self.preview_button.setObjectName("primary")
-        self.cancel_button = QPushButton("Cancel")
-        self.settings_button = QPushButton("Settings")
-        self.retry_button = QPushButton("Retry engine")
-        self.voice_button = QPushButton("Check my voice…")
-        for button in (self.preview_button, self.cancel_button, self.settings_button, self.retry_button,
-                       self.voice_button):
-            actions.addWidget(button)
-        layout.addLayout(actions)
-        label = QLabel("RECENT DICTATIONS")
-        label.setObjectName("eyebrow")
-        layout.addWidget(label)
+        layout.addWidget(_note("Recent dictations stay in memory until you quit, unless you choose to save "
+                               "their text in Settings. Select one to copy it or run it through another model."))
         self.history_list = QListWidget()
-        self.history_list.setMaximumHeight(150)
-        layout.addWidget(self.history_list)
+        self.history_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.history_list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        layout.addWidget(self.history_list, 1)
         self.transcript = QPlainTextEdit()
         self.transcript.setReadOnly(True)
-        self.transcript.setPlaceholderText("Your latest dictation appears here. History stays in memory "
-                                           "unless you choose to save it in Settings.")
-        layout.addWidget(self.transcript, 1)
+        self.transcript.setPlaceholderText("Select a dictation to see its text.")
+        self.transcript.setMaximumHeight(150)
+        layout.addWidget(self.transcript)
         self.details = QLabel("")
-        self.details.setObjectName("muted")
+        self.details.setObjectName("faint")
         self.details.setAlignment(Qt.AlignmentFlag.AlignRight)
         layout.addWidget(self.details)
         footer = QHBoxLayout()
-        self.copy_button = QPushButton("Copy transcript")
-        self.delete_button = QPushButton("Delete")
-        self.clear_button = QPushButton("Clear all")
-        self.rerun_model = QComboBox()
-        self.rerun_model.setMinimumWidth(260)
-        self.rerun_button = QPushButton("Re-transcribe")
+        self.copy_button = GlowButton("Copy transcript")
+        self.delete_button = GlowButton("Delete")
+        self.clear_button = GlowButton("Clear all")
+        self.rerun_model = Choice()
+        self.rerun_model.setMinimumWidth(200)
+        self.rerun_button = GlowButton("Re-transcribe")
         for widget in (self.copy_button, self.delete_button, self.clear_button):
             footer.addWidget(widget)
         footer.addStretch()
         footer.addWidget(self.rerun_model)
         footer.addWidget(self.rerun_button)
         layout.addLayout(footer)
-        note = QLabel("Closing this window keeps dictation in the tray. Use the tray menu to quit.")
-        note.setObjectName("muted")
-        note.setWordWrap(True)
-        layout.addWidget(note)
-        self.setCentralWidget(container)
-        self.quitting = False
+        return page
+
+    def show_last(self, text: str) -> None:
+        """The home card shows what was last dictated, not whichever history row is selected."""
+        text = " ".join(text.split())
+        if len(text) > self.LAST_LIMIT:
+            text = text[:self.LAST_LIMIT].rsplit(" ", 1)[0] + "…"
+        self.last_text.setText(text or self.LAST_EMPTY)
+        _restyle(self.last_text, "" if text else "muted")
 
     def closeEvent(self, event) -> None:
         if self.quitting:
@@ -239,11 +729,43 @@ class MainWindow(QMainWindow):
             event.ignore()
 
     def apply_settings(self, settings: Settings) -> None:
-        language = settings.language.upper() if settings.language else "Auto"
-        limit = (f"{settings.max_record_seconds // 60} min" if settings.max_record_seconds % 60 == 0
-                 else f"{settings.max_record_seconds}s")
-        model = models.get(settings.recognizer).label
-        self.shortcut.setText(f"{settings.hotkey}   ·   {language}   ·   {model}   ·   {limit} limit")
+        from .language import LANGUAGE_NAMES
+
+        self.keycap.setText(pretty_key(settings.hotkey))
+        self.welcome_key.setText(pretty_key(settings.hotkey))
+        chosen = settings.spoken_languages if settings.language is None else [settings.language]
+        for code, box in self.welcome_languages.items():
+            box.setChecked(code in chosen)
+        mode = settings.shortcut_mode
+        self.hint_before.setText("Press" if mode == "toggle" else "Hold")
+        self.hint_after.setText("and speak.")
+        self.subtitle.setText({
+            "hold_or_double_tap": "Let go and your words are written where the cursor is. "
+                                  "Double-tap for hands-free. Escape cancels.",
+            "hold_or_toggle": "Let go to finish, or tap once to keep recording until the next press. Escape cancels.",
+            "toggle": "Press again to finish. Escape cancels.",
+            "push_to_talk": "Let go and your words are written where the cursor is. Escape cancels.",
+        }[mode])
+        spoken = settings.spoken_languages if settings.language is None else [settings.language]
+        languages = " + ".join(LANGUAGE_NAMES.get(code, code) for code in spoken)
+        self.shortcut.setText(f"{languages}   ·   {models.get(settings.recognizer).label}")
+        local = settings.ai_cleanup == "off" or self._is_local(settings.ai_base_url)
+        self.privacy_title.setText("● On this PC" if local else "● AI clean-up is online")
+        _restyle(self.privacy_title, "success" if local else "warning")
+        self.privacy.setText("Nothing leaves this computer." if local
+                             else "Transcript text, never audio, is sent to your AI service.")
+
+    @staticmethod
+    def _is_local(url: str) -> bool:
+        from .postprocess import is_local_url
+
+        return is_local_url(url)
+
+    def show_stats(self, summary: dict) -> None:
+        """Fill the four tiles from Stats.summary(); numbers only, never text."""
+        for key, name in (("today", "words_today"), ("total", "words_total"), ("wpm", "wpm"),
+                          ("saved", "minutes_saved")):
+            self.stat_values[key].set_number(summary.get(name, 0))
 
     def show_history(self, entries, selected_id: str | None = None) -> None:
         """Fill the list newest first; selection drives the transcript pane."""
@@ -252,9 +774,11 @@ class MainWindow(QMainWindow):
         for entry in entries:
             stamp = time.strftime("%H:%M", time.localtime(entry.created))
             label = models.CATALOG[entry.model].label if entry.model in models.CATALOG else entry.model
-            preview = entry.text if len(entry.text) <= 70 else entry.text[:67] + "…"
-            note = f" · {entry.note}" if entry.note else ""
-            item = QListWidgetItem(f"{stamp} · {label}{note} · {preview or '(no speech)'}")
+            preview = " ".join(entry.text.split())
+            preview = preview if len(preview) <= 110 else preview[:107] + "…"
+            note = f"{entry.note}  ·  " if entry.note else ""
+            item = QListWidgetItem(f"{stamp}   {note}{preview or '(no speech)'}")
+            item.setToolTip(label)
             item.setData(Qt.ItemDataRole.UserRole, entry.id)
             self.history_list.addItem(item)
             if entry.id == selected_id:
@@ -284,7 +808,7 @@ def _lines(edit: QPlainTextEdit) -> list[str]:
 
 
 def _combo(options, current) -> QComboBox:
-    combo = QComboBox()
+    combo = Choice()
     for label, value in options:
         combo.addItem(label, value)
     combo.setCurrentIndex(max(0, combo.findData(current)))
@@ -300,9 +824,30 @@ VOICE_PROMPTS = (
     "The customer asked for a short summary of the changes and the next steps.",
     "Let me know if the shared folder is missing any of the signed documents.",
 )
+VOICE_PROMPTS_DE = (
+    "Bitte schicken Sie den aktualisierten Vorschlag vor der Besprechung an das ganze Team.",
+    "Ich habe die Protokolle geprüft, und der Fehler tritt erst nach dem letzten Update auf.",
+    "Können wir unseren Termin auf Donnerstagnachmittag verschieben und die Kollegen einladen?",
+    "Der Kunde wünscht eine kurze Zusammenfassung der Änderungen und der nächsten Schritte.",
+    "Geben Sie mir Bescheid, falls im gemeinsamen Ordner unterschriebene Unterlagen fehlen.",
+)
 
 
-class VoiceCheckDialog(QDialog):
+def voice_prompts(settings: Settings) -> tuple[str, ...]:
+    """Sentences to read for the voice check, in the languages this person dictates in.
+
+    German only: the German sentences. German and English: three of each, in turn, so
+    the comparison also shows whether a model keeps the two languages apart.
+    """
+    spoken = settings.spoken_languages if settings.language is None else [settings.language]
+    if "de" not in spoken:
+        return VOICE_PROMPTS
+    if "en" not in spoken:
+        return VOICE_PROMPTS_DE
+    return tuple(sentence for pair in zip(VOICE_PROMPTS[:3], VOICE_PROMPTS_DE[:3], strict=True) for sentence in pair)
+
+
+class VoiceCheckDialog(_Dialog):
     """Record a few sentences, run every installed model on them, compare the errors.
 
     Recordings stay in memory and are discarded when the dialog closes. Each model
@@ -311,12 +856,12 @@ class VoiceCheckDialog(QDialog):
     """
 
     def __init__(self, root: Path, settings: Settings, parent=None, *, recorder_factory=None,
-                 runner=None, prompts=VOICE_PROMPTS):
+                 runner=None, prompts=None):
         super().__init__(parent)
         from .audio import MicrophoneRecorder
         from .sidecar import SideRunner
 
-        self.root, self.settings, self.prompts = root, settings, prompts
+        self.root, self.settings, self.prompts = root, settings, prompts or voice_prompts(settings)
         self.recorder_factory = recorder_factory or MicrophoneRecorder
         self.runner = runner or SideRunner(root)
         self.runner.on_job_done = self._model_done
@@ -335,14 +880,14 @@ class VoiceCheckDialog(QDialog):
         layout.addWidget(self.progress)
         self.prompt = QLabel()
         self.prompt.setWordWrap(True)
-        self.prompt.setStyleSheet("font-size: 20px; font-weight: 600; padding: 8px 0;")
+        self.prompt.setObjectName("prompt")
         layout.addWidget(self.prompt)
         controls = QHBoxLayout()
         self.meter = LevelMeter()
-        self.record_button = QPushButton("Record")
+        self.record_button = GlowButton("Record")
         self.record_button.setObjectName("primary")
-        self.redo_button = QPushButton("Record previous again")
-        self.compare_button = QPushButton("Compare models")
+        self.redo_button = GlowButton("Record previous again")
+        self.compare_button = GlowButton("Compare models")
         controls.addWidget(self.meter)
         for button in (self.record_button, self.redo_button, self.compare_button):
             controls.addWidget(button)
@@ -384,10 +929,10 @@ class VoiceCheckDialog(QDialog):
         total = len(self.prompts)
         recording = self.recorder is not None
         if done < total:
-            self.progress.setText(f"SENTENCE {done + 1} OF {total}")
+            self.progress.setText(f"Sentence {done + 1} of {total}")
             self.prompt.setText(self.prompts[done])
         else:
-            self.progress.setText("ALL SENTENCES RECORDED")
+            self.progress.setText("All sentences recorded")
             self.prompt.setText("Compare the models, then pick the one that made the fewest mistakes.")
         self.record_button.setText("Stop" if recording else "Record")
         self.record_button.setEnabled(recording or (done < total and not self.runner.busy))
@@ -527,8 +1072,8 @@ class ModelsPanel(QWidget):
             title = QLabel(f"<b>{spec.label}</b>")
             details = _note(f"{spec.summary} {spec.languages} · {spec.size_mb:,} MB · {spec.license}")
             status = QLabel()
-            download = QPushButton("Download")
-            remove = QPushButton("Remove")
+            download = GlowButton("Download")
+            remove = GlowButton("Remove")
             download.clicked.connect(lambda _=False, model_id=spec.id: self.start_download(model_id))
             remove.clicked.connect(lambda _=False, model_id=spec.id: self.remove(model_id))
             grid.addWidget(title, 0, 0)
@@ -624,8 +1169,32 @@ class ModelsPanel(QWidget):
         self.refresh()
 
 
-class SettingsDialog(QDialog):
+def key_advice(spec: str) -> tuple[str, str]:
+    """What choosing this shortcut means, as (style, sentence) for the note under the field."""
+    try:
+        canonical = canonical_shortcut(spec)
+    except Exception as exc:
+        return "danger", str(exc)
+    if not is_single_key(canonical):
+        return "muted", ("A key combination. One key on its own is quicker: click Press a key and try "
+                         "Right Ctrl, Caps Lock or F9.")
+    name = pretty_key(canonical)
+    if canonical == "RightAlt":
+        return "warning", ("Right Alt is AltGr on German and most European keyboards, where it types @, € "
+                           "and { }. Choose another key if you type those.")
+    if parse_key(canonical).modifier:
+        return "muted", (f"{name} still works in shortcuts such as {name}+C; "
+                         "using it that way simply cancels the recording.")
+    if canonical == "CapsLock":
+        return "muted", "Caps Lock no longer switches capitals while Whistle is running."
+    return "muted", f"{name} is reserved for dictation while Whistle is running; other apps no longer see it."
+
+
+class SettingsDialog(_Dialog):
     """Tabbed settings; every tab writes into one validated Settings value on Save."""
+
+    key_captured = Signal(object)  # a virtual-key code, or None when nothing was pressed in time
+    CAPTURE_SECONDS = 6.0
 
     def __init__(self, settings: Settings, parent=None, root: Path | None = None):
         super().__init__(parent)
@@ -672,18 +1241,50 @@ class SettingsDialog(QDialog):
         return area, page
 
     def _general_tab(self, settings: Settings) -> QWidget:
+        from .language import LANGUAGE_NAMES
+
         area, page = self._page()
-        form = QFormLayout()
+        page.addWidget(_section("Your dictation key"))
+        key_row = QHBoxLayout()
         self.hotkey = QLineEdit(settings.hotkey)
-        form.addRow("Global shortcut", self.hotkey)
-        self.shortcut_mode = _combo((("Hold to talk, or tap to keep recording", "hold_or_toggle"),
+        self.hotkey.setPlaceholderText("RightCtrl, CapsLock, F9 … or a combination such as Ctrl+Alt+D")
+        self.capture_button = GlowButton("Press a key…")
+        self.capture_button.setToolTip("Click, then press the key you want to dictate with.")
+        key_row.addWidget(self.hotkey, 1)
+        key_row.addWidget(self.capture_button)
+        page.addLayout(key_row)
+        self.key_note = _note("")
+        page.addWidget(self.key_note)
+        self.hotkey.textChanged.connect(self._key_changed)
+        self.capture_button.clicked.connect(self._start_capture)
+        self.key_captured.connect(self._key_captured)
+        self._capturing = False
+        self._key_changed()
+        form = QFormLayout()
+        self.shortcut_mode = _combo((("Hold to talk, double-tap for hands-free", "hold_or_double_tap"),
+                                     ("Hold to talk, or tap to keep recording", "hold_or_toggle"),
                                      ("Press to start, press again to stop", "toggle"),
                                      ("Hold to talk only", "push_to_talk")), settings.shortcut_mode)
-        form.addRow("Shortcut behaviour", self.shortcut_mode)
-        self.language = _combo((("English", "en"), ("German", "de"), ("French", "fr"),
-                                ("Spanish", "es"), ("Italian", "it"), ("Dutch", "nl"),
-                                ("Polish", "pl"), ("Detect automatically", None)), settings.language)
-        form.addRow("Spoken language", self.language)
+        form.addRow("What the key does", self.shortcut_mode)
+        page.addLayout(form)
+
+        page.addWidget(_section("Languages you dictate in"))
+        spoken = settings.spoken_languages if settings.language is None else [settings.language]
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(18)
+        self.language_boxes: dict[str, QCheckBox] = {}
+        for index, (code, name) in enumerate(LANGUAGE_NAMES.items()):
+            box = QCheckBox(name)
+            box.setChecked(code in spoken)
+            box.toggled.connect(self._languages_changed)
+            self.language_boxes[code] = box
+            grid.addWidget(box, index // 4, index % 4)
+        page.addLayout(grid)
+        self.language_note = _note("")
+        page.addWidget(self.language_note)
+
+        page.addWidget(_section("Speech model and microphone"))
+        form = QFormLayout()
         self.recognizer = _combo(
             [(spec.label + ("" if models.installed(self.root, spec.id) else "  (not downloaded)"), spec.id)
              for spec in models.CATALOG.values()], settings.recognizer)
@@ -692,7 +1293,7 @@ class SettingsDialog(QDialog):
         self.translate.setChecked(settings.translate_to_english)
         form.addRow("", self.translate)
         self.recognizer.currentIndexChanged.connect(self._model_changed)
-        self.microphone = QComboBox()
+        self.microphone = Choice()
         self.microphone.addItem("Windows default microphone", None)
         try:
             for device in input_devices():
@@ -705,7 +1306,7 @@ class SettingsDialog(QDialog):
             selected = self.microphone.count() - 1
         self.microphone.setCurrentIndex(max(0, selected))
         form.addRow("Microphone", self.microphone)
-        self.maximum = QSpinBox()
+        self.maximum = Number()
         self.maximum.setRange(10, 900)
         self.maximum.setSuffix(" seconds")
         self.maximum.setValue(settings.max_record_seconds)
@@ -718,11 +1319,99 @@ class SettingsDialog(QDialog):
             "All models run offline.")
         page.addWidget(self.model_note)
         self._model_changed()
+
+        page.addWidget(_section("Hands-free"))
+        form = QFormLayout()
+        self.handsfree_pause = _combo((("Short · 0.6 seconds", 600), ("Normal · 0.9 seconds", 900),
+                                       ("Relaxed · 1.4 seconds", 1400), ("Long · 2 seconds", 2000)),
+                                      settings.handsfree_pause_ms)
+        if self.handsfree_pause.findData(settings.handsfree_pause_ms) < 0:  # a value set by hand
+            self.handsfree_pause.addItem(f"{settings.handsfree_pause_ms / 1000:g} seconds",
+                                         settings.handsfree_pause_ms)
+            self.handsfree_pause.setCurrentIndex(self.handsfree_pause.count() - 1)
+        form.addRow("Write a sentence after a pause of", self.handsfree_pause)
+        self.handsfree_idle = _combo((("30 seconds of silence", 30), ("1 minute of silence", 60),
+                                      ("2 minutes of silence", 120), ("5 minutes of silence", 300),
+                                      ("Only when I press the key", 0)), settings.handsfree_idle_seconds)
+        if self.handsfree_idle.findData(settings.handsfree_idle_seconds) < 0:
+            self.handsfree_idle.addItem(f"{settings.handsfree_idle_seconds} seconds of silence",
+                                        settings.handsfree_idle_seconds)
+            self.handsfree_idle.setCurrentIndex(self.handsfree_idle.count() - 1)
+        form.addRow("Stop listening after", self.handsfree_idle)
+        page.addLayout(form)
+        page.addWidget(_note("Double-tap your key to start hands-free. Each sentence is written when you "
+                             "pause; press the key once to finish. Enter is never pressed for you in this mode."))
         self.escape = QCheckBox("Press Escape to cancel while recording or transcribing")
         self.escape.setChecked(settings.cancel_with_escape)
         page.addWidget(self.escape)
+        self._languages_changed()
         page.addStretch()
         return area
+
+    def _key_changed(self, *_args) -> None:
+        if not self._capturing:
+            style, text = key_advice(self.hotkey.text())
+            self.key_note.setText(text)
+            _restyle(self.key_note, style)
+
+    def _start_capture(self) -> None:
+        """Wait for one key press on a helper thread; the low-level hook needs its own message loop."""
+        if self._capturing:
+            return
+        self._capturing = True
+        self.capture_button.setEnabled(False)
+        self.capture_button.setText("Waiting…")
+        self.key_note.setText("Press the key you want to dictate with now. Escape keeps the current key.")
+        _restyle(self.key_note, "warning")
+
+        def wait() -> None:
+            try:
+                vkey = capture_key(self.CAPTURE_SECONDS)
+            except Exception:
+                vkey = None
+            try:
+                self.key_captured.emit(vkey)
+            except RuntimeError:
+                pass  # Settings was closed while waiting
+
+        threading.Thread(target=wait, name="whistle-key-capture-wait", daemon=True).start()
+
+    def _key_captured(self, vkey) -> None:
+        self._capturing = False
+        self.capture_button.setEnabled(True)
+        self.capture_button.setText("Press a key…")
+        key = key_from_vkey(vkey) if isinstance(vkey, int) else None
+        if key is not None:
+            self.hotkey.setText(key.canonical)
+            self._key_changed()
+        elif vkey is None or vkey == VK_ESCAPE:
+            self._key_changed()
+        else:
+            self.key_note.setText("That key types a character or is needed by Windows, so it cannot be used on "
+                                  "its own. Try Right Ctrl, Caps Lock, Pause, the Menu key or an F-key, or type "
+                                  "a combination such as Ctrl+Alt+D.")
+            _restyle(self.key_note, "danger")
+
+    def _spoken(self) -> list[str]:
+        return [code for code, box in self.language_boxes.items() if box.isChecked()]
+
+    def _languages_changed(self, *_args) -> None:
+        from .language import LANGUAGE_NAMES
+
+        names = [LANGUAGE_NAMES[code] for code in self._spoken()]
+        spec = models.get(self.recognizer.currentData())
+        if not names:
+            style, text = "danger", "Choose at least one language."
+        elif spec.languages == "English" and names != ["English"]:
+            style, text = "warning", f"{spec.label} understands English only. Choose another speech model below."
+        elif len(names) == 1:
+            style, text = "muted", f"Everything you say is written as {names[0]}."
+        else:
+            listed = ", ".join(names[:-1]) + " or " + names[-1]
+            style, text = "muted", (f"Speak {listed} as you like. Each dictation is written in the language "
+                                    "you spoke, with the same key and no switching.")
+        self.language_note.setText(text)
+        _restyle(self.language_note, style)
 
     def _model_changed(self, *_args) -> None:
         spec = models.get(self.recognizer.currentData())
@@ -730,9 +1419,15 @@ class SettingsDialog(QDialog):
         self.translate.setToolTip("" if spec.translate else "Only Whisper small can translate.")
         missing = "" if models.installed(self.root, spec.id) else (
             " Not downloaded yet: use the Models tab before dictating.")
+        if spec.needs_gpu and not models.usable(spec.id):
+            missing += " This computer has no graphics processor that can run it."
         self.model_note.setText(f"{spec.summary} {spec.languages}." + (
             " Uses the language and dictionary as hints." if spec.hints else
+            " Uses the language as a hint; the dictionary is applied by near-miss correction."
+            if spec.engine == "gguf" else
             " Detects the language itself; the dictionary is applied by near-miss correction.") + missing)
+        if hasattr(self, "language_note"):
+            self._languages_changed()
 
     def done(self, result: int) -> None:
         if self.models_panel.downloading is not None:
@@ -757,19 +1452,19 @@ class SettingsDialog(QDialog):
         self.fillers.setChecked(settings.remove_fillers)
         for box in (self.cleanup, self.punctuation, self.space, self.fuzzy, self.fillers):
             page.addWidget(box)
-        page.addWidget(_section("PERSONAL DICTIONARY"))
+        page.addWidget(_section("Personal dictionary"))
         page.addWidget(_note("One word or phrase per line. Used as a recognition hint and for near-miss correction."))
         self.keywords = QPlainTextEdit("\n".join(settings.keywords))
         self.keywords.setPlaceholderText("Cactus\nWhistle\nYour product name")
         self.keywords.setMinimumHeight(100)
         page.addWidget(self.keywords)
-        page.addWidget(_section("EXACT REPLACEMENTS"))
+        page.addWidget(_section("Exact replacements"))
         page.addWidget(_note("One rule per line: source => replacement."))
         self.replacements = QPlainTextEdit("\n".join(f"{a} => {b}" for a, b in settings.replacements.items()))
         self.replacements.setPlaceholderText("meet ily => Meetily")
         self.replacements.setMinimumHeight(90)
         page.addWidget(self.replacements)
-        page.addWidget(_section("EXTRA FILLER WORDS"))
+        page.addWidget(_section("Extra filler words"))
         page.addWidget(_note("Removed in addition to uh, hmm and similar sounds; one word or phrase per line."))
         self.custom_fillers = QPlainTextEdit("\n".join(settings.custom_filler_words))
         self.custom_fillers.setPlaceholderText("you know\nbasically")
@@ -780,20 +1475,28 @@ class SettingsDialog(QDialog):
 
     def _sound_tab(self, settings: Settings) -> QWidget:
         area, page = self._page()
-        page.addWidget(_section("INSERTING TEXT"))
+        page.addWidget(_section("Inserting text"))
         insert_form = QFormLayout()
         self.insert_method = _combo((("Type it (never touches the clipboard)", "type"),
-                                     ("Paste it (restores your clipboard afterwards)", "paste")),
+                                     ("Paste with Ctrl+V (restores your clipboard afterwards)", "paste"),
+                                     ("Paste with Ctrl+Shift+V (some terminals)", "paste_ctrl_shift_v"),
+                                     ("Paste with Shift+Insert (some terminals)", "paste_shift_insert"),
+                                     ("Only copy it; I paste it myself", "copy")),
                                     settings.insert_method)
         insert_form.addRow("Insert by", self.insert_method)
+        self.paste_last = QLineEdit(settings.paste_last_hotkey)
+        self.paste_last.setPlaceholderText("Empty turns this off")
+        insert_form.addRow("Write the last dictation again", self.paste_last)
         self.auto_submit = _combo((("Off", "off"), ("Press Enter", "enter"), ("Press Ctrl+Enter", "ctrl_enter")),
                                   settings.auto_submit)
         insert_form.addRow("After inserting", self.auto_submit)
         page.addLayout(insert_form)
-        page.addWidget(_note("Pasting is faster for long text and works in some apps that ignore typing; "
-                             "the text is kept out of Windows clipboard history. Pressing Enter sends "
-                             "chat messages and forms, so use it only where that is what you want."))
-        page.addWidget(_section("SOUND AND OVERLAY"))
+        page.addWidget(_note("Typing works in most applications. If text does not appear somewhere, switch "
+                             "to pasting for that work: it is kept out of Windows clipboard history and your "
+                             "clipboard is put back. When a dictation lands nowhere, click the field and "
+                             "press the write-again shortcut. Pressing Enter sends chat messages and forms, "
+                             "so use it only where that is what you want."))
+        page.addWidget(_section("Sound and overlay"))
         self.sounds = QCheckBox("Play a short sound when recording starts and stops")
         self.sounds.setChecked(settings.audio_feedback)
         page.addWidget(self.sounds)
@@ -807,8 +1510,11 @@ class SettingsDialog(QDialog):
         self.sound_volume.setValue(settings.sound_volume)
         form.addRow("Volume", self.sound_volume)
         self.overlay = _combo((("Bottom of the screen", "bottom"), ("Top of the screen", "top"),
+                               ("Beside the text cursor, when the app shows it", "caret"),
                                ("Hidden", "off")), settings.overlay)
         form.addRow("Recording overlay", self.overlay)
+        self.theme = _combo((("Dark", "dark"), ("Light", "light"), ("Match Windows", "system")), settings.theme)
+        form.addRow("Appearance", self.theme)
         page.addLayout(form)
         page.addWidget(_note("The overlay shows the live microphone level and warns when the input "
                              "is very quiet or clipping. It never takes keyboard focus."))
@@ -831,17 +1537,17 @@ class SettingsDialog(QDialog):
         self.ai_url = QLineEdit(settings.ai_base_url)
         form.addRow("Server address", self.ai_url)
         model_row = QHBoxLayout()
-        self.ai_model = QComboBox()
+        self.ai_model = Choice()
         self.ai_model.setEditable(True)
         self.ai_model.setCurrentText(settings.ai_model)
-        self.ai_refresh = QPushButton("Find models")
+        self.ai_refresh = GlowButton("Find models")
         model_row.addWidget(self.ai_model, 1)
         model_row.addWidget(self.ai_refresh)
         form.addRow("Model", model_row)
         self.ai_key_env = QLineEdit(settings.ai_api_key_env)
         self.ai_key_env.setPlaceholderText("Only for online services, e.g. OPENAI_API_KEY")
         form.addRow("API key variable", self.ai_key_env)
-        self.ai_timeout = QSpinBox()
+        self.ai_timeout = Number()
         self.ai_timeout.setRange(5, 120)
         self.ai_timeout.setSuffix(" seconds")
         self.ai_timeout.setValue(settings.ai_timeout_seconds)
@@ -849,7 +1555,7 @@ class SettingsDialog(QDialog):
         page.addLayout(form)
         self.ai_where = _note("")
         page.addWidget(self.ai_where)
-        page.addWidget(_section("INSTRUCTIONS FOR THE AI"))
+        page.addWidget(_section("Instructions for the AI"))
         self.ai_preset = _combo([(name, name) for name in AI_PRESETS] + [("Custom", None)], None)
         page.addWidget(self.ai_preset)
         self.ai_prompt = QPlainTextEdit(settings.ai_prompt or DEFAULT_AI_PROMPT)
@@ -859,7 +1565,7 @@ class SettingsDialog(QDialog):
         self.ai_preset.setCurrentIndex(self.ai_preset.findData(matching))
         self.ai_preset.currentIndexChanged.connect(
             lambda: self.ai_preset.currentData() and self.ai_prompt.setPlainText(AI_PRESETS[self.ai_preset.currentData()]))
-        page.addWidget(_section("REWRITE COMMAND"))
+        page.addWidget(_section("Rewrite command"))
         page.addWidget(_note("Optional. A command line that receives the text on standard input and prints "
                              "the replacement, for example: powershell -NoProfile -File C:\\path\\rewrite.ps1. "
                              "It runs after AI clean-up; failures or 30-second timeouts keep the text."))
@@ -877,10 +1583,10 @@ class SettingsDialog(QDialog):
         url = self.ai_url.text().strip()
         if is_local_url(url):
             self.ai_where.setText("This address is on this computer: transcripts stay local.")
-            self.ai_where.setStyleSheet("")
+            _restyle(self.ai_where, "muted")
         else:
             self.ai_where.setText(f"Transcripts will be sent to {endpoint_host(url)} when AI clean-up runs.")
-            self.ai_where.setStyleSheet("color: #ff9b9b;")
+            _restyle(self.ai_where, "danger")
 
     def _find_ai_models(self) -> None:
         from .postprocess import PostprocessError, list_models
@@ -898,9 +1604,9 @@ class SettingsDialog(QDialog):
 
     def _advanced_tab(self, settings: Settings) -> QWidget:
         area, page = self._page()
-        page.addWidget(_section("HISTORY"))
+        page.addWidget(_section("History"))
         form = QFormLayout()
-        self.history_size = QSpinBox()
+        self.history_size = Number()
         self.history_size.setRange(0, 50)
         self.history_size.setSpecialValueText("Off")
         self.history_size.setValue(settings.history_size)
@@ -917,7 +1623,7 @@ class SettingsDialog(QDialog):
         return area
 
     def _advanced_extra(self, page: QVBoxLayout, settings: Settings) -> None:
-        page.addWidget(_section("MEMORY"))
+        page.addWidget(_section("Memory"))
         form = QFormLayout()
         self.unload = _combo((("Never", 0), ("After 2 minutes", 2), ("After 5 minutes", 5),
                               ("After 10 minutes", 10), ("After 15 minutes", 15), ("After 1 hour", 60)),
@@ -926,7 +1632,7 @@ class SettingsDialog(QDialog):
         page.addLayout(form)
         page.addWidget(_note("Unloading frees the model's memory (up to about 2 GB). The next dictation "
                              "reloads it while you speak, so short dictations may wait a few seconds."))
-        page.addWidget(_section("MICROPHONE"))
+        page.addWidget(_section("Microphone"))
         self.keep_mic = QCheckBox("Keep the microphone open between dictations (instant start)")
         self.keep_mic.setChecked(settings.keep_microphone_open)
         page.addWidget(self.keep_mic)
@@ -934,7 +1640,7 @@ class SettingsDialog(QDialog):
                              "microphone-in-use icon. Each dictation also includes the 0.3 seconds "
                              "before you pressed the shortcut, so the first word is not clipped. "
                              "That audio is held in memory only and discarded unless you dictate."))
-        page.addWidget(_section("WINDOWS"))
+        page.addWidget(_section("Windows"))
         self.mute = QCheckBox("Mute the speakers while recording (restored afterwards)")
         self.mute.setChecked(settings.mute_while_recording)
         page.addWidget(self.mute)
@@ -962,11 +1668,17 @@ class SettingsDialog(QDialog):
             if source.casefold() in {key.casefold() for key in replacements}:
                 raise ValueError(f"Duplicate replacement: {source}")
             replacements[source] = target
-        from .win32 import parse_hotkey
+        spoken = self._spoken()
+        if not spoken:
+            raise ValueError("Choose at least one language that you dictate in.")
         return replace(
-            self.settings, hotkey=parse_hotkey(self.hotkey.text()).canonical,
+            self.settings, hotkey=canonical_shortcut(self.hotkey.text()),
             shortcut_mode=self.shortcut_mode.currentData(),
-            language=self.language.currentData(), recognizer=self.recognizer.currentData(),
+            # One language is fixed; several are told apart per dictation.
+            language=spoken[0] if len(spoken) == 1 else None, spoken_languages=spoken,
+            handsfree_pause_ms=self.handsfree_pause.currentData(),
+            handsfree_idle_seconds=self.handsfree_idle.currentData(), theme=self.theme.currentData(),
+            recognizer=self.recognizer.currentData(),
             translate_to_english=self.translate.isChecked(),
             microphone=self.microphone.currentData(),
             max_record_seconds=self.maximum.value(), cleanup=self.cleanup.isChecked(),
@@ -977,7 +1689,9 @@ class SettingsDialog(QDialog):
             cancel_with_escape=self.escape.isChecked(),
             history_size=self.history_size.value(), keep_history=self.keep_history.isChecked(),
             insert_method=self.insert_method.currentData(), auto_submit=self.auto_submit.currentData(),
-            ai_cleanup=self.ai_mode.currentData(), ai_hotkey=parse_hotkey(self.ai_hotkey.text()).canonical,
+            paste_last_hotkey=(canonical_shortcut(self.paste_last.text()) if self.paste_last.text().strip()
+                               else ""),
+            ai_cleanup=self.ai_mode.currentData(), ai_hotkey=canonical_shortcut(self.ai_hotkey.text()),
             ai_base_url=self.ai_url.text().strip(), ai_model=self.ai_model.currentText().strip(),
             ai_api_key_env=self.ai_key_env.text().strip(), ai_timeout_seconds=self.ai_timeout.value(),
             ai_prompt="" if self.ai_prompt.toPlainText().strip() == self._default_prompt() else
@@ -1001,3 +1715,270 @@ class SettingsDialog(QDialog):
             self.accept()
         except Exception as exc:
             QMessageBox.warning(self, "Check settings", str(exc))
+
+
+class SelfTestDialog(_Dialog):
+    """A check the user runs: is the key heard, does the microphone hear, does text reach a field?
+
+    Everything is tested for real on this computer (the low-level key hook, the
+    microphone, simulated typing and pasting into the box in this dialog). Nothing
+    is recorded to disk or transcribed, and the clipboard is put back.
+    """
+
+    SAMPLE = "Whistle check: äöü ß é 123"
+    LISTEN_MS = 3000
+    QUIET_RMS = 0.004
+    MARKS = {"wait": "○", "run": "…", "ok": "✓", "warn": "!", "fail": "✗"}
+    STYLES = {"wait": "faint", "run": "muted", "ok": "success", "warn": "warning", "fail": "danger"}
+
+    def __init__(self, settings: Settings, parent=None, *, recorder_factory, engine_ready: bool,
+                 engine_label: str, capture=None, type_text=None, paste=None, step_ms: int = 350):
+        super().__init__(parent)
+        from .clipboard import paste_text
+        from .win32 import capture_target, insert_text
+
+        self.settings = settings
+        self._recorder_factory = recorder_factory
+        self._capture = capture or capture_target
+        self._type = type_text or insert_text
+        self._paste = paste or paste_text
+        self._step_ms = step_ms
+        self._recorder = None
+        self._key_down = False
+        self.results: dict[str, tuple[str, str]] = {}
+        self.setWindowTitle("Quick check")
+        self.resize(640, 640)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 18)
+        layout.setSpacing(12)
+        title = QLabel("Does dictation work on this PC?")
+        title.setObjectName("display")
+        layout.addWidget(title)
+        layout.addWidget(_note("Four real tests. Nothing is saved or transcribed, and your clipboard is put back."))
+        self._marks: dict[str, QLabel] = {}
+        self._details: dict[str, QLabel] = {}
+        key = pretty_key(settings.hotkey)
+
+        self._row(layout, "engine", "Speech engine")
+        self._row(layout, "key", f"Your key  ·  {key}")
+        mic_row = self._row(layout, "microphone", "Microphone")
+        self.meter = LevelMeter()
+        self.listen_button = GlowButton("Listen for 3 seconds")
+        mic_row.addWidget(self.meter)
+        mic_row.addWidget(self.listen_button)
+        write_row = self._row(layout, "writing", "Writing into a text field")
+        self.write_button = GlowButton("Test writing")
+        write_row.addWidget(self.write_button)
+        self.scratch = QLineEdit()
+        self.scratch.setPlaceholderText("The test types and pastes a short sample here.")
+        layout.addWidget(self.scratch)
+        layout.addStretch()
+        footer = QHBoxLayout()
+        self.copy_button = GlowButton("Copy results")
+        self.copy_button.setToolTip("Copies the four results as text, for a bug report. No dictated text is included.")
+        close = GlowButton("Close")
+        close.setObjectName("primary")
+        footer.addWidget(self.copy_button)
+        footer.addStretch()
+        footer.addWidget(close)
+        layout.addLayout(footer)
+        close.clicked.connect(self.accept)
+        self.copy_button.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.report()))
+        self.listen_button.clicked.connect(self.listen)
+        self.write_button.clicked.connect(self.test_writing)
+        self._listen_timer = QTimer(self)
+        self._listen_timer.setInterval(50)
+        self._listen_timer.timeout.connect(self._listen_tick)
+        self._listened_ms = 0
+
+        if engine_ready:
+            self.set_result("engine", "ok", f"{engine_label} is loaded and ready.")
+        else:
+            self.set_result("engine", "warn", f"{engine_label} is not ready yet. Close this and look at the "
+                                              "status on the home page.")
+        self.set_result("key", "wait", f"Press {key} once now.")
+        self.set_result("microphone", "wait", "Click the button, then say a few words.")
+        self.set_result("writing", "wait", "Click the button and leave the keyboard and mouse alone for two seconds.")
+
+    def _row(self, layout: QVBoxLayout, name: str, title: str) -> QHBoxLayout:
+        """One result card: a mark and a heading (plus any controls) and the explanation beneath."""
+        card, card_layout = _card()
+        card_layout.setContentsMargins(16, 12, 16, 14)
+        card_layout.setSpacing(4)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        mark = QLabel(self.MARKS["wait"])
+        mark.setObjectName("faint")
+        mark.setFixedWidth(18)
+        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        heading = QLabel(title)
+        heading.setObjectName("heading")
+        row.addWidget(mark)
+        row.addWidget(heading, 1)
+        detail = _note("")
+        detail.setContentsMargins(30, 0, 0, 0)
+        detail.setMinimumHeight(detail.fontMetrics().lineSpacing() * 2)
+        detail.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        card_layout.addLayout(row)
+        card_layout.addWidget(detail)
+        layout.addWidget(card)
+        self._marks[name], self._details[name] = mark, detail
+        return row
+
+    def set_result(self, name: str, state: str, detail: str) -> None:
+        self.results[name] = (state, detail)
+        self._marks[name].setText(self.MARKS[state])
+        _restyle(self._marks[name], self.STYLES[state])
+        self._details[name].setText(detail)
+
+    # Key ---------------------------------------------------------------------------------
+    def key_event(self, kind: str, held: float = 0.0) -> None:
+        """Called by the controller while this dialog is open: "down", "up" or "abort"."""
+        if kind == "down":
+            self._key_down = True
+            self.set_result("key", "run", "Pressed. Now let go.")
+        elif kind == "up" and self._key_down:
+            self._key_down = False
+            self.set_result("key", "ok", f"Windows delivered the press and the release (held {held:.2f} s).")
+        elif kind == "abort":
+            self._key_down = False
+            self.set_result("key", "ok", "The key works. Pressed with another key it cancels, as designed.")
+
+    # Microphone --------------------------------------------------------------------------
+    def listen(self) -> None:
+        if self._recorder is not None:
+            return
+        try:
+            self._recorder = self._recorder_factory(device=self.settings.microphone, max_seconds=10)
+            self._recorder.start()
+        except Exception as exc:
+            self._close_recorder()
+            self.set_result("microphone", "fail", f"The microphone could not be opened: {exc}. Check Windows "
+                                                  "Settings > Privacy > Microphone and the device in Settings.")
+            return
+        self.listen_button.setEnabled(False)
+        self._listened_ms = 0
+        self.set_result("microphone", "run", "Listening… say a few words.")
+        self._listen_timer.start()
+
+    def _listen_tick(self) -> None:
+        recorder = self._recorder
+        if recorder is None:
+            self._listen_timer.stop()
+            return
+        self._listened_ms += self._listen_timer.interval()
+        self.meter.set_level(recorder.level)
+        self.meter.advance()
+        if self._listened_ms >= self.LISTEN_MS:
+            self._finish_listening()
+
+    def _finish_listening(self) -> None:
+        self._listen_timer.stop()
+        loudest = 0.0
+        try:
+            loudest = float(self._recorder.loudest)
+        except Exception:
+            pass
+        self._close_recorder()
+        self.meter.set_level(0.0)
+        self.listen_button.setEnabled(True)
+        decibels = 20 * math.log10(loudest) if loudest > 0 else -120.0
+        if loudest >= 0.02:
+            self.set_result("microphone", "ok", f"Heard you clearly (loudest moment {decibels:.0f} dB).")
+        elif loudest >= self.QUIET_RMS:
+            self.set_result("microphone", "warn", f"Heard something, but it is quiet ({decibels:.0f} dB). Move "
+                                                  "closer or raise the input level in Windows sound settings.")
+        else:
+            self.set_result("microphone", "fail", "Almost silence. Check that the right microphone is chosen in "
+                                                  "Settings and is not muted in Windows.")
+
+    def _close_recorder(self) -> None:
+        recorder, self._recorder = self._recorder, None
+        if recorder is not None:
+            try:
+                recorder.close()  # the audio is discarded, never transcribed
+            except Exception:
+                pass
+
+    # Writing -----------------------------------------------------------------------------
+    def test_writing(self) -> None:
+        self.write_button.setEnabled(False)
+        self.scratch.clear()
+        self.activateWindow()
+        self.scratch.setFocus()
+        self.set_result("writing", "run", "Typing…")
+        self._outcome: list[str] = []
+        self._failed = False
+        QTimer.singleShot(self._step_ms, self._writing_type)
+
+    def _note_outcome(self, label: str, ok: bool, why: str = "") -> None:
+        self._failed = self._failed or not ok
+        self._outcome.append(f"{label} {'✓' if ok else '✗'}" + (f" ({why})" if why and not ok else ""))
+
+    def _writing_type(self) -> None:
+        try:
+            self._target = self._capture()
+            self._type(self.SAMPLE, self._target)
+        except Exception as exc:
+            self._note_outcome("Typing", False, str(exc))
+            self._target = None
+        QTimer.singleShot(self._step_ms, self._writing_check_typed)
+
+    def _writing_check_typed(self) -> None:
+        if self._target is not None:
+            self._note_outcome("Typing", self.scratch.text() == self.SAMPLE,
+                               "the sample did not arrive unchanged")
+        self.scratch.clear()
+        self.scratch.setFocus()
+        self.set_result("writing", "run", "Pasting…")
+        self._clipboard_before = QGuiApplication.clipboard().text()
+        self._restore = None
+        try:
+            self._restore = self._paste(self.SAMPLE, self._target or self._capture())
+        except Exception as exc:
+            self._note_outcome("Pasting", False, str(exc))
+        QTimer.singleShot(self._step_ms + 150, self._writing_check_pasted)
+
+    def _writing_check_pasted(self) -> None:
+        if self._restore is not None:
+            self._note_outcome("Pasting", self.scratch.text() == self.SAMPLE, "the sample did not arrive unchanged")
+            try:
+                self._restore()
+            except Exception:
+                pass
+        QTimer.singleShot(self._step_ms, self._writing_finish)
+
+    def _writing_finish(self) -> None:
+        if self._restore is not None:
+            self._note_outcome("Clipboard put back", QGuiApplication.clipboard().text() == self._clipboard_before,
+                               "your clipboard changed")
+        self.scratch.clear()
+        self.write_button.setEnabled(True)
+        summary = "  ·  ".join(self._outcome)
+        typed_ok = any(item.startswith("Typing ✓") for item in self._outcome)
+        pasted_ok = any(item.startswith("Pasting ✓") for item in self._outcome)
+        if not self._failed:
+            self.set_result("writing", "ok", summary)
+        elif typed_ok or pasted_ok:
+            working = "typing" if typed_ok else "pasting"
+            self.set_result("writing", "warn", f"{summary}. Use {working}: Settings > Output > Insert by.")
+        else:
+            self.set_result("writing", "fail", f"{summary}. Windows blocked simulated input here; "
+                                               "security software can do that.")
+
+    def report(self) -> str:
+        """The results as plain text. It contains no audio and nothing that was dictated."""
+        import platform
+
+        from . import __version__
+
+        lines = [f"Whistle Dictation {__version__} quick check", f"Windows {platform.version()}",
+                 f"Key: {self.settings.hotkey} ({self.settings.shortcut_mode})",
+                 f"Insert by: {self.settings.insert_method}"]
+        lines += [f"{name}: {state}: {detail}" for name, (state, detail) in self.results.items()]
+        return "\n".join(lines)
+
+    def done(self, result: int) -> None:
+        self._listen_timer.stop()
+        self._close_recorder()
+        super().done(result)

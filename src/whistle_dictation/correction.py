@@ -5,8 +5,9 @@ src-tauri/src/audio_toolkit/text.rs (https://github.com/cjpais/Handy),
 Copyright (c) 2025 CJ Pais, used under the MIT License; see THIRD_PARTY.md.
 
 Behaviour worth knowing:
-- Only ASCII letters/digits are fuzzy-matched. Dictionary words with accents or
-  other scripts (for example "Müller") are never used as correction targets.
+- Accented Latin letters are folded before matching (ä→a, ß→ss, é→e), so "Müller"
+  is a correction target for "Muller" or "Mueller". Words in other scripts
+  (Cyrillic, CJK and so on) are never used as correction targets.
 - Phonetic (Soundex) matches get a strong boost, so a common word that sounds like
   a dictionary entry is rewritten too: with "Lyft" in the dictionary, "lift"
   becomes "Lyft". Remove the entry or turn the setting off if that hurts.
@@ -14,6 +15,7 @@ Behaviour worth knowing:
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 DEFAULT_THRESHOLD = 0.18
@@ -29,8 +31,14 @@ _SOUNDEX_CODES = {**dict.fromkeys("bfpv", "1"), **dict.fromkeys("cgjkqsxz", "2")
                   **dict.fromkeys("dt", "3"), "l": "4", **dict.fromkeys("mn", "5"), "r": "6"}
 
 
+_FOLD = str.maketrans({"ä": "a", "ö": "o", "ü": "u", "ß": "ss", "æ": "ae", "ø": "o", "œ": "oe", "ł": "l"})
+
+
 def _match_key(word: str) -> str:
-    return "".join(character for character in word if character.isalnum()).lower()
+    """Comparison key: lowercase letters and digits with accents folded away, so
+    "Müller", "Muller" and "Mueller" are near each other and German entries can match."""
+    folded = unicodedata.normalize("NFKD", word.lower().translate(_FOLD))
+    return "".join(char for char in folded if char.isalnum() and not unicodedata.combining(char))
 
 
 def _is_fuzzy_key(key: str) -> bool:

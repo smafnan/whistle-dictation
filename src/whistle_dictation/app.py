@@ -4,29 +4,40 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections import deque
+from uuid import uuid4
 from dataclasses import replace
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QTimer, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from .audio import MicrophoneRecorder
-from .clipboard import RESTORE_DELAY_MS, paste_text, send_keys
-from .config import HOLD_THRESHOLD_SECONDS, load_settings, save_settings
+from .clipboard import PASTE_KEYS, RESTORE_DELAY_MS, paste_text, send_keys
+from .config import DOUBLE_TAP_SECONDS, HOLD_THRESHOLD_SECONDS, load_settings, save_settings
 from .engine import EngineService
 from .feedback import play_cue
 from . import models
 from .history import History, HistoryEntry
+from .keyhook import KeyHook, is_single_key
 from .session import Session, State
+from .stats import Stats
 from .sidecar import SideRunner
-from .ui import Indicator, MainWindow, SettingsDialog, VoiceCheckDialog, tray_icon
+from . import theme
+from .theme import palette_for, stylesheet
+from .ui import (Indicator, MainWindow, SelfTestDialog, SettingsDialog, VoiceCheckDialog, pretty_key,
+                 tray_icon)
 from . import system
 from .postprocess import postprocess
-from .win32 import KEYEVENTF_KEYUP, GlobalHotkey, capture_target, insert_text
+from .win32 import (KEYEVENTF_KEYUP, GlobalHotkey, NativeError, capture_target, caret_position,
+                    insert_text)
 
 LOGGER = logging.getLogger("whistle_dictation")
+# Target of a dictation that began where no text field could be identified: the
+# field that has the keyboard when the text is ready is used instead.
+LATER = "later"
 
 
 def setup_logging(root: Path) -> None:
@@ -45,9 +56,11 @@ def setup_logging(root: Path) -> None:
 class TrayApplication(QObject):
     shortcut_pressed = Signal()
     shortcut_released = Signal(float)
+    shortcut_aborted = Signal()
     cancel_pressed = Signal()
     ai_pressed = Signal()
     ai_released = Signal(float)
+    paste_last_pressed = Signal()
     postprocessed = Signal(str, str, str)
 
     def __init__(self, application: QApplication, root: Path, *, hidden: bool = False,
@@ -57,9 +70,19 @@ class TrayApplication(QObject):
         self.application = application
         self.root = root
         self.settings_path = root / "data" / "settings.json"
+        first_run = not self.settings_path.exists()
         self.settings = load_settings(self.settings_path)
+        # A model picked automatically that cannot load here (an untested GPU or driver, too
+        # little graphics memory) is replaced by the next best one; see settings.automatic_model.
+        self._failed_models: set[str] = set()
+        if first_run:
+            # No saved choice yet: start with the best model this computer can run.
+            self.settings = replace(self.settings, recognizer=models.recommended(root), automatic_model=True)
         if hotkey_override:
             self.settings = replace(self.settings, hotkey=hotkey_override).validate()
+        self.palette = palette_for(self.settings.theme)
+        theme.use(self.palette)
+        self.application.setStyleSheet(stylesheet(self.palette))
         self.session = Session()
         self.engine = engine if engine is not None else EngineService(root)
         self.engine.recognizer = self.settings.recognizer
@@ -84,13 +107,20 @@ class TrayApplication(QObject):
         self.side = SideRunner(root) if side_engine_factory is None else SideRunner(root, side_engine_factory)
         self.side.on_result = self._side_result
         self.side.on_job_done = self._side_done
+        self.stats_path = root / "data" / "stats.json"
+        self.stats = Stats.load(self.stats_path)
+        self._key_probe = None  # the quick check listens to the dictation key while it is open
         self.window = MainWindow()
         self.window.apply_settings(self.settings)
+        self.window.show_stats(self.stats.summary())
+        self.window.set_onboarding(not self.settings.onboarded)
         self.indicator = Indicator()
+        self.indicator.activity.connect(self._pill_activity)  # the plate shows what the pill shows
         self.indicator.position = self.settings.overlay
         # Escape is registered only while a dictation can be cancelled (see _sync_cancel_key).
         self.cancel_hotkey = None
-        self.tray = QSystemTrayIcon(tray_icon(), self)
+        self._tray_icons: dict[str, object] = {}
+        self.tray = QSystemTrayIcon(self._tray_icon(False), self)
         self.tray.setToolTip("Whistle Dictation")
         self.menu = QMenu()
         self.open_action = self.menu.addAction("Open Whistle Dictation")
@@ -123,17 +153,33 @@ class TrayApplication(QObject):
         self.window.delete_button.clicked.connect(self.delete_entry)
         self.window.rerun_button.clicked.connect(self.retranscribe)
         self.window.voice_button.clicked.connect(self.voice_check)
+        self.window.check_button.clicked.connect(self.self_test)
+        self.window.welcome_done.clicked.connect(self.finish_onboarding)
+        self.window.languages_chosen.connect(self._languages_chosen)
         self.window.history_list.currentItemChanged.connect(lambda *_: self._show_selected())
         self._refresh_models()
         self._show_history()
         self._sync_standby()
         self.shortcut_pressed.connect(self._shortcut_pressed)
         self.shortcut_released.connect(self._shortcut_released)
+        self.shortcut_aborted.connect(self._shortcut_aborted)
+        self._locked = False  # hands-free: recording continues until the next press
+        self._segments: deque[dict] = deque()  # hands-free utterances waiting for the engine
+        self._segment_inflight: dict | None = None
+        self._handsfree_idle = 0.0
+        self._tap_request = None
+        self._coached_at = 0.0
+        self._tap_timer = QTimer(self)
+        self._tap_timer.setSingleShot(True)
+        self._tap_timer.timeout.connect(self._tap_expired)
         self.cancel_pressed.connect(self.cancel)
         self.ai_pressed.connect(self._ai_shortcut_pressed)
         self.ai_released.connect(self._shortcut_released)
         self.postprocessed.connect(self._postprocessed)
         self.ai_hotkey = None
+        self.paste_last_hotkey = None
+        self.paste_last_pressed.connect(self.paste_last)
+        self._last_text = ""  # the last dictation, in memory only, for "paste last"
         self._ai_requests: set[str] = set()
         self._pending_post: dict[str, dict] = {}
         self._restores: list = []
@@ -148,11 +194,13 @@ class TrayApplication(QObject):
             self._hotkey_error = str(exc)
             LOGGER.warning("Hotkey registration failed")
         self._sync_ai_hotkey()
+        self._sync_paste_last_hotkey()
         try:
             self._start_engine()
         except Exception:
             self.hotkey.stop()
             self._stop_ai_hotkey()
+            self._stop_paste_last_hotkey()
             self._close_engine()
             raise
         self.timer.start()
@@ -177,6 +225,11 @@ class TrayApplication(QObject):
             message += " Shortcut unavailable — choose another in Settings."
         self.window.status.setText(message)
         self.status_action.setText(message)
+        if self.indicator.shown == "idle":  # the pill has the say on the plate while it shows something
+            if self.session.state == State.LOADING:
+                self.window.show_activity("loading")
+            elif self.window.plate.state == "loading":
+                self.window.show_activity("problem" if self.session.state == State.ERROR else "idle")
         self.tray.setToolTip(f"Whistle Dictation · {message[:100]}")
         active = self.session.state in (State.RECORDING, State.PROCESSING)
         ready = self.session.state == State.READY
@@ -194,10 +247,72 @@ class TrayApplication(QObject):
         self.window.copy_button.setEnabled(has_text)
         self.clear_action.setEnabled(has_text)
         self.window.clear_button.setEnabled(has_text)
-        self.tray.setIcon(tray_icon("#ff7979" if recording else "#74dbca"))
+        self.tray.setIcon(self._tray_icon(recording))
         self._sync_cancel_key(active)
         if not recording:
+            self._locked = False
             self._unmute()
+
+    def _pill_activity(self, state: str) -> None:
+        """The plate shows what the pill shows, and a model that is still loading while the pill is quiet."""
+        if state == "idle" and self.session.state == State.LOADING:
+            state = "loading"
+        self.window.show_activity(state)
+
+    def _tray_icon(self, recording: bool):
+        color = self.palette.danger if recording else self.palette.accent
+        if color not in self._tray_icons:
+            self._tray_icons[color] = tray_icon(color)
+        return self._tray_icons[color]
+
+    # Overlay ---------------------------------------------------------------------------
+    DONE_FLASH_MS = 900
+
+    def _screen(self):
+        return self.application.primaryScreen()
+
+    @staticmethod
+    def _language_chip(settings) -> str | None:
+        """The overlay names languages only when more than one is in play."""
+        if settings.language is None and len(settings.spoken_languages) > 1:
+            return " · ".join(settings.spoken_languages)
+        return None
+
+    def _show_listening(self) -> None:
+        settings = self.record_settings or self.settings
+        self.indicator.display(self._overlay_label(), self._screen(), meter=True,
+                               state="handsfree" if self._locked else "listening",
+                               language=self._language_chip(settings), anchor=self._caret_anchor())
+
+    def _caret_anchor(self) -> QPoint | None:
+        """Where the text cursor is, for the "beside the cursor" overlay; None when unknown."""
+        if self.indicator.position != "caret":
+            return None
+        position = caret_position()
+        if position is None:
+            return None  # most browsers and modern apps do not report it: the overlay uses the screen edge
+        x, _top, bottom = position
+        for screen in self.application.screens():
+            # Windows reports physical pixels; Qt places windows in scaled coordinates per screen.
+            area, ratio = screen.geometry(), screen.devicePixelRatio()
+            if (area.left() <= x < area.left() + area.width() * ratio
+                    and area.top() <= bottom < area.top() + area.height() * ratio):
+                return QPoint(int(area.left() + (x - area.left()) / ratio),
+                              int(area.top() + (bottom - area.top()) / ratio))
+        return None
+
+    def _overlay_label(self, elapsed: float | None = None) -> str:
+        if self._locked:
+            return f"Hands-free  ·  {pretty_key(self.settings.hotkey)} to finish"
+        return "Listening" if elapsed is None or elapsed < 1 else f"Listening  {elapsed:.0f}s"
+
+    def _show_working(self, text: str = "Writing…") -> None:
+        self.indicator.display(text, self._screen(), state="working")
+
+    def _flash_done(self, language: str | None = None) -> None:
+        """A short tick after the text went in; then the overlay leaves."""
+        self.indicator.display("Inserted", self._screen(), state="done", language=language,
+                               hide_after_ms=self.DONE_FLASH_MS)
 
     def _cancel_key_specs(self) -> list[str]:
         """Escape alone, plus Escape with the dictation shortcut's modifiers so it also
@@ -268,23 +383,82 @@ class TrayApplication(QObject):
                 LOGGER.warning("Always-on microphone unavailable (%s)", type(exc).__name__)
                 self.notice("The microphone could not stay open; it opens per dictation instead.")
 
+    def _listener(self, spec: str, pressed, released, aborted=None, identifier: int = 1):
+        """One key goes through the low-level hook; a chord through RegisterHotKey."""
+        if is_single_key(spec):
+            return KeyHook(spec, pressed, on_release=released, on_abort=aborted)
+        return GlobalHotkey(spec, pressed, on_release=released, identifier=identifier)
+
     def _make_hotkey(self, spec: str):
-        return GlobalHotkey(spec, self.shortcut_pressed.emit, on_release=self.shortcut_released.emit)
+        return self._listener(spec, self.shortcut_pressed.emit, self.shortcut_released.emit,
+                              self.shortcut_aborted.emit)
 
     def _shortcut_pressed(self) -> None:
+        if self._key_probe is not None:
+            self._key_probe("down", 0.0)
+            return
+        self.window.keycap.set_pressed(True)  # the key on screen goes down with the real one
         was_recording = self.session.state == State.RECORDING
+        if (was_recording and self._tap_timer.isActive()
+                and self._tap_request == self.session.request_id):
+            # Second tap in time: lock hands-free. The recording that began with the
+            # first tap simply continues, so nothing said in between is lost.
+            self._tap_timer.stop()
+            self._tap_request = self._held_request = None
+            self._lock_hands_free()
+            return
         self._held_request = None
         self.toggle()
         if not was_recording and self.session.state == State.RECORDING:
             self._held_request = self.session.request_id
+
+    def _lock_hands_free(self) -> None:
+        self._locked = True
+        self._handsfree_idle = 0.0
+        self.set_status("Hands-free — speak freely. Press the key once to finish, Escape to discard.")
+        self._show_listening()
+        LOGGER.info("Hands-free locked")
+
+    def _tap_expired(self) -> None:
+        """A lone tap: no second tap came, so drop the short recording and explain the keys."""
+        request, self._tap_request = self._tap_request, None
+        if (request is None or self._locked or self.session.state != State.RECORDING
+                or self.session.request_id != request):
+            return
+        self._discard("Hold the key while you speak, or double-tap it for hands-free.")
+        now = time.monotonic()
+        if now - self._coached_at > 30:  # do not nag
+            self._coached_at = now
+            self.notice("Hold the key while you speak. Double-tap it for hands-free.")
+
+    def _shortcut_aborted(self) -> None:
+        """The trigger key was part of another shortcut (for example Right Ctrl+C)."""
+        if self._key_probe is not None:
+            self._key_probe("abort", 0.0)
+            return
+        self.window.keycap.set_pressed(False)
+        request, self._held_request = self._held_request, None
+        if (request is not None and not self._locked and self.session.state == State.RECORDING
+                and self.session.request_id == request):
+            self._discard("Ready. Click a text field and press your shortcut.")
+
+    def _discard(self, status: str) -> None:
+        """Silently drop the current recording (no cancel notice, no engine restart)."""
+        self._tap_timer.stop()
+        self._tap_request = None
+        self.close_recorder()
+        self.indicator.hide()
+        self.session.reset()
+        self.set_status(status)
+        LOGGER.info("Recording discarded (tap or chord)")
 
     def _sync_ai_hotkey(self) -> None:
         """Hold the AI shortcut only while AI clean-up is in shortcut mode."""
         self._stop_ai_hotkey()
         if self.settings.ai_cleanup != "shortcut" or self._closed:
             return
-        listener = GlobalHotkey(self.settings.ai_hotkey, self.ai_pressed.emit,
-                                on_release=self.ai_released.emit, identifier=3)
+        listener = self._listener(self.settings.ai_hotkey, self.ai_pressed.emit, self.ai_released.emit,
+                                  self.shortcut_aborted.emit, identifier=3)
         try:
             listener.start()
             self.ai_hotkey = listener
@@ -298,6 +472,68 @@ class TrayApplication(QObject):
         if listener is not None:
             listener.stop()
 
+    def _sync_paste_last_hotkey(self) -> None:
+        self._stop_paste_last_hotkey()
+        spec = self.settings.paste_last_hotkey.strip()
+        if not spec or self._closed:
+            return
+        listener = self._listener(spec, self.paste_last_pressed.emit, None, identifier=5)
+        try:
+            listener.start()
+            self.paste_last_hotkey = listener
+        except Exception:
+            listener.stop()
+            LOGGER.warning("Paste-last shortcut registration failed")
+
+    def _stop_paste_last_hotkey(self) -> None:
+        listener, self.paste_last_hotkey = self.paste_last_hotkey, None
+        if listener is not None:
+            listener.stop()
+
+    def paste_last(self) -> None:
+        """Write the last dictation again at the cursor: the way out when text went nowhere."""
+        if self._closed or not self._last_text or self.session.state in (State.RECORDING, State.PROCESSING):
+            return
+        try:
+            self._insert(self._last_text, capture_target(), self.settings, again=True)
+            self.set_status("Last dictation written again.")
+            self._flash_done()
+            LOGGER.info("Last dictation inserted again (%d characters)", len(self._last_text))
+        except Exception as exc:
+            self.set_status(f"The last dictation could not be written: {exc}")
+            LOGGER.warning("Paste-last stopped (%s)", type(exc).__name__)
+
+    def _capture_or_later(self):
+        """The focused text field, or LATER when none can be identified yet."""
+        try:
+            return capture_target()
+        except NativeError as exc:
+            LOGGER.info("No text field identified at the start (%s)", type(exc).__name__)
+            return LATER
+
+    def _insert(self, text: str, target, settings, *, again: bool = False) -> str:
+        """Deliver text by the chosen method; returns "inserted" or "copied"."""
+        method = settings.insert_method
+        if method == "copy" and again:
+            method = "paste"  # asked to write it again: copying once more would change nothing
+        if method == "copy":
+            self.application.clipboard().setText(text)
+            return "copied"
+        if target == LATER:
+            target = capture_target()
+        if method == "type":
+            insert_text(text, target)
+        else:
+            self._schedule_restore(paste_text(text, target, keys=PASTE_KEYS[method]))
+        return "inserted"
+
+    def _flash_problem(self, text: str) -> None:
+        self.indicator.display(text, self._screen(), state="problem", hide_after_ms=4500)
+
+    def _recovery_hint(self) -> str:
+        key = self.settings.paste_last_hotkey.strip()
+        return f"Not inserted  ·  {pretty_key(key)} writes it again" if key else "Not inserted  ·  kept in History"
+
     def _ai_shortcut_pressed(self) -> None:
         """Like the dictation shortcut, but the recording it starts or stops gets AI clean-up."""
         if self.session.state == State.RECORDING and self.session.request_id:
@@ -308,6 +544,10 @@ class TrayApplication(QObject):
 
     def _shortcut_released(self, held_seconds: float) -> None:
         """Hold-to-talk: stop on release, unless a short tap locked recording on."""
+        if self._key_probe is not None:
+            self._key_probe("up", held_seconds)
+            return
+        self.window.keycap.set_pressed(False)
         request, self._held_request = self._held_request, None
         mode = self.settings.shortcut_mode
         if (request is None or mode == "toggle" or self.session.state != State.RECORDING
@@ -315,12 +555,17 @@ class TrayApplication(QObject):
             return
         if mode == "push_to_talk" or held_seconds >= HOLD_THRESHOLD_SECONDS:
             self.stop_recording()
+        elif mode == "hold_or_double_tap":
+            self._tap_request = request  # wait briefly for a second tap
+            self._tap_timer.start(int(DOUBLE_TAP_SECONDS * 1000))
         else:
             self.set_status("Listening — press the shortcut again to stop.")
 
     def _listening_message(self, preview: bool) -> str:
         if preview or self.settings.shortcut_mode == "toggle":
             return "Listening — press the shortcut again to stop."
+        if self.settings.shortcut_mode == "hold_or_double_tap":
+            return "Listening — let go to finish."
         if self.settings.shortcut_mode == "push_to_talk":
             return "Listening — release the shortcut to stop."
         return "Listening — release to stop, or tap the shortcut to keep recording."
@@ -346,7 +591,7 @@ class TrayApplication(QObject):
                 self.set_status(f"Could not reload the speech model: {exc}")
                 return
         try:
-            target = None if preview else capture_target()
+            target = None if preview else self._capture_or_later()
             self.recorder = self.standby or self.recorder_factory(
                 device=self.settings.microphone, max_seconds=self.settings.max_record_seconds)
             self.recorder.start()
@@ -361,7 +606,7 @@ class TrayApplication(QObject):
             if self.settings.mute_while_recording:
                 # Let the start cue finish before muting the speakers.
                 QTimer.singleShot(250 if self.settings.audio_feedback else 0, self._mute_for_recording)
-            self.indicator.display("● Listening", self.application.primaryScreen(), meter=True)
+            self._show_listening()
             LOGGER.info("Recording started")
         except Exception as exc:
             self.close_recorder()
@@ -400,7 +645,137 @@ class TrayApplication(QObject):
             (self._ai_shortcut_pressed if verb == "toggle-ai" else self._shortcut_pressed)()
             self._held_request = None  # no key release follows: behaves like a tap
 
+    # Hands-free: continuous dictation in utterances --------------------------------------
+    MAX_SEGMENT_SECONDS = 26.0   # cut here even without a pause; the models take at most 30 s
+    MIN_SPEECH_SECONDS = 0.25
+    SILENCE_TRIM_SECONDS = 8.0   # drop silence beyond this so an idle microphone holds no audio
+
+    def _handsfree_tick(self, recorder) -> None:
+        """Cut an utterance at each pause and keep listening; end after long silence."""
+        speech, silence, elapsed = recorder.speech_seconds, recorder.silence_seconds, recorder.elapsed
+        if speech >= self.MIN_SPEECH_SECONDS:
+            self._handsfree_idle = 0.0
+            if silence >= self.settings.handsfree_pause_ms / 1000 or elapsed >= self.MAX_SEGMENT_SECONDS:
+                self._cut_segment(recorder.take_segment())
+        elif elapsed >= self.SILENCE_TRIM_SECONDS:
+            self._handsfree_idle += recorder.take_segment().duration  # nothing was said: discard
+            limit = self.settings.handsfree_idle_seconds
+            if limit and self._handsfree_idle >= limit:
+                self._finish_hands_free(f"Hands-free ended after {limit} seconds of silence.")
+                self.notice("Hands-free ended because nothing was said for a while.")
+
+    def _cut_segment(self, audio) -> None:
+        if audio.duration < 0.3:
+            return
+        target = self._capture_or_later()  # where the cursor is now; checked again before inserting
+        self._segments.append({"id": uuid4().hex, "audio": audio, "settings": self.record_settings,
+                               "target": target})
+        self._pump_segments()
+
+    def _pump_segments(self) -> None:
+        """Send the next waiting utterance, or a queued normal dictation, when the engine is free."""
+        if not self._engine_ready or self._segment_inflight is not None:
+            return
+        if self._segments and self.session.state != State.PROCESSING:
+            segment = self._segments.popleft()
+            try:
+                self.engine.submit(segment["id"], segment["audio"], segment["settings"])
+                self._segment_inflight = segment
+            except Exception as exc:
+                self._segment_failed(segment, str(exc))
+        elif self._queued is not None and self.session.accepts(self._queued[0]):
+            queued, self._queued = self._queued, None
+            try:
+                self.engine.submit(*queued)
+                self.set_status("Transcribing locally…")
+            except Exception as exc:
+                self.handle_event({"kind": "error", "request_id": queued[0], "message": str(exc)})
+
+    def _deliver_segment(self, segment: dict, message: dict) -> bool:
+        """Insert one hands-free utterance; True when it reached the text field."""
+        text = message["text"]
+        if not text:
+            return False
+        settings, target, notes = segment["settings"], segment["target"], ["hands-free"]
+        inserted = False
+        self._last_text = text
+        try:
+            suffix = " " if settings.trailing_space else ""
+            how = self._insert(text + suffix, target, settings)
+            inserted = how == "inserted"
+            if not inserted:
+                notes.append(how)
+            LOGGER.info("Hands-free utterance %s (%d characters)", how, len(text))
+            # Never auto-submit here: a misheard sentence must not send itself.
+        except Exception as exc:
+            notes.append("not inserted")
+            LOGGER.warning("Hands-free insertion stopped (%s)", type(exc).__name__)
+        self.window.transcript.setPlainText(text)
+        self.window.show_last(text)
+        self._count(text, segment["audio"].duration)
+        entry = HistoryEntry(text=text, raw_text=message.get("raw_text", text), model=settings.recognizer,
+                             processing_seconds=message["seconds"], audio_seconds=segment["audio"].duration,
+                             note="; ".join(notes), audio=segment["audio"])
+        self.history.add(entry)
+        self._show_history(entry.id)
+        return inserted
+
+    def _after_segment(self, inserted: bool, language, settings) -> None:
+        """Keep the overlay truthful once an utterance is done."""
+        chip = language if inserted and isinstance(language, str) and self._language_chip(settings) else None
+        if self._locked and self.session.state == State.RECORDING:
+            if chip:
+                self.indicator.set_language(chip)  # the language just written
+        elif self.session.state == State.READY and not self._segments and self._segment_inflight is None:
+            # Hands-free was ended and its last words are now in: tick, then leave.
+            if inserted:
+                self._flash_done(chip)
+            else:
+                self.indicator.hide()
+
+    def _segment_failed(self, segment: dict, reason: str) -> None:
+        if self.history.limit > 0:
+            entry = HistoryEntry(text="", raw_text="", model=segment["settings"].recognizer,
+                                 processing_seconds=0.0, audio_seconds=segment["audio"].duration,
+                                 note=f"not transcribed: {reason}", audio=segment["audio"])
+            self.history.add(entry)
+            self._show_history(entry.id)
+
+    def _finish_hands_free(self, status: str = "Hands-free ended. Ready.") -> None:
+        """Stop listening; what was said since the last pause is still transcribed and inserted."""
+        recorder, self.recorder = self.recorder, None
+        self._unmute()
+        final = None
+        if recorder is not None:
+            try:
+                spoke = recorder.speech_seconds >= self.MIN_SPEECH_SECONDS
+                final = recorder.stop()
+                if not spoke:
+                    final = None
+            except Exception:
+                final = None
+        if self.record_settings is not None and self.record_settings.audio_feedback:
+            play_cue(self.root, "stop", self.record_settings.sound_theme, self.record_settings.sound_volume)
+        self.session.reset()
+        self.set_status(status)
+        LOGGER.info("Hands-free ended")
+        if final is not None:
+            self._cut_segment(final)
+        if self._segments or self._segment_inflight is not None:
+            self._show_working()  # the last words are still being written
+        else:
+            self.indicator.hide()
+
+    def _drop_segments(self) -> None:
+        """Cancel: nothing still waiting or in flight may be inserted later."""
+        self._segments.clear()
+        if self._segment_inflight is not None:
+            self._segment_inflight["dropped"] = True
+
     def stop_recording(self) -> None:
+        if self._locked:
+            self._finish_hands_free()
+            return
         self._unmute()  # before the stop cue, so it can be heard
         try:
             captured = self.recorder.stop()
@@ -417,13 +792,13 @@ class TrayApplication(QObject):
             self.overflow = captured.overflow
             self._last_captured = captured
             self.session.process()
-            if self._engine_ready:
+            if self._engine_ready and self._segment_inflight is None and not self._segments:
                 self.engine.submit(self.session.request_id, captured, self.record_settings)
                 self.set_status("Transcribing locally…")
             else:
                 self._queued = (self.session.request_id, captured, self.record_settings)
                 self.set_status("Loading the speech model; your dictation is transcribed as soon as it is ready.")
-            self.indicator.display("Processing your dictation…", self.application.primaryScreen())
+            self._show_working()
             LOGGER.info("Transcription submitted (%.1f seconds, %s)", captured.duration,
                         self.engine.recognizer)
         except Exception as exc:
@@ -439,6 +814,9 @@ class TrayApplication(QObject):
             return
         self.side.poll()
         self._maybe_unload()
+        if self._locked and self.session.state == State.RECORDING and self.recorder:
+            self._handsfree_tick(self.recorder)
+        self._pump_segments()
         if self.session.state == State.RECORDING and self.recorder:
             self._update_overlay(self.recorder)
             if self.recorder.limit_reached:
@@ -476,28 +854,55 @@ class TrayApplication(QObject):
             hint = "  ·  too loud, move back a little"
         elif elapsed >= self.QUIET_AFTER_SECONDS and recorder.loudest < self.QUIET_RMS:
             hint = "  ·  very quiet, check the microphone"
-        self.indicator.label.setText(f"● Listening  {elapsed:.0f}s{hint}")
+        self.indicator.set_text(self._overlay_label(elapsed) + hint)
         self.indicator.meter.set_level(recorder.level, clipping)
+        self.window.show_level(self.indicator.meter.scale(recorder.level))
 
     def handle_event(self, message: dict) -> None:
         kind = message["kind"]
+        segment = self._segment_inflight
+        if segment is not None and message.get("request_id") == segment["id"]:
+            if kind == "progress":
+                return
+            self._segment_inflight = None
+            inserted = False
+            if not segment.get("dropped"):
+                if kind == "result":
+                    inserted = self._deliver_segment(segment, message)
+                else:
+                    self._segment_failed(segment, message.get("message", "engine error"))
+            if kind == "error":
+                # The worker is gone after an error: fall through to the normal recovery.
+                message = {"kind": "error", "request_id": None, "message": message.get("message", "")}
+            else:
+                self._pump_segments()
+                self._after_segment(inserted, message.get("language"), segment["settings"])
+                return
         if kind == "ready":
             self._engine_ready = True
+            if self.settings.automatic_model:
+                # The model the app picked runs here: from now on it is kept like a chosen one, and
+                # later failures go through Retry. A GPU model, or one that replaced a failed model,
+                # is saved, so a later start neither swaps it after a passing failure (a game
+                # holding graphics memory) nor tries the failed model again.
+                self.settings = replace(self.settings, automatic_model=False)
+                if (self.settings_path.exists() or self._failed_models
+                        or models.get(self.settings.recognizer).needs_gpu):
+                    self._save_model_choice()
             self.session.ready()
             LOGGER.info("Speech engine ready (%s)", self.engine.recognizer)
-            queued, self._queued = self._queued, None
-            if queued is not None and self.session.accepts(queued[0]):
-                try:
-                    self.engine.submit(*queued)
-                    self.set_status("Transcribing locally…")
-                except Exception as exc:
-                    self.handle_event({"kind": "error", "request_id": queued[0], "message": str(exc)})
-            elif self.session.state == State.READY:
-                self.set_status("Ready — click your textbox and press the shortcut.")
+            if self._queued is not None and not self.session.accepts(self._queued[0]):
+                self._queued = None  # cancelled while the model was loading
+            waiting = self._queued is not None
+            self._pump_segments()
+            if not waiting and self.session.state == State.READY:
+                self.set_status("Ready. Click a text field and press your shortcut.")
             return
         if kind == "error":
             request_id = message.get("request_id")
             if request_id is not None and not self.session.accepts(request_id):
+                return
+            if request_id is None and message.get("fallback", True) and self._fall_back(message["message"]):
                 return
             self._keep_unfinished_audio(message["message"])
             self.close_recorder()
@@ -516,7 +921,7 @@ class TrayApplication(QObject):
         if kind != "result":
             return
         text = message["text"]
-        pending = {"request_id": message["request_id"], "text": text,
+        pending = {"request_id": message["request_id"], "text": text, "language": message.get("language"),
                    "raw_text": message.get("raw_text", text), "seconds": message["seconds"],
                    "chunks": message["chunks"], "audio": self._last_captured}
         self._last_captured = None
@@ -528,7 +933,7 @@ class TrayApplication(QObject):
             self._pending_post[pending["request_id"]] = pending
             label = "Polishing with AI…" if use_ai else "Running your rewrite command…"
             self.set_status(label)
-            self.indicator.display(label, self.application.primaryScreen())
+            self._show_working(label)
             threading.Thread(target=self._post_worker, name="whistle-postprocess", daemon=True,
                              args=(pending["request_id"], text, settings, use_ai)).start()
             return
@@ -537,6 +942,51 @@ class TrayApplication(QObject):
     def _start_engine(self) -> None:
         self._engine_ready = False
         self.engine.start()
+
+    def _fall_back(self, reason: str) -> bool:
+        """First start only: a GPU model chosen automatically failed to load, so load the next best
+        model instead. A dictation waiting for the model stays queued for the new one."""
+        failed = self.engine.recognizer
+        if not self.settings.automatic_model or self._engine_ready or not models.get(failed).needs_gpu:
+            return False
+        self._failed_models.add(failed)
+        chosen = models.recommended(self.root, exclude=self._failed_models)
+        if chosen in self._failed_models:
+            return False
+        LOGGER.warning("%s could not start (%s); falling back to %s", failed, reason, chosen)
+        self._close_engine()
+        self.settings = replace(self.settings, recognizer=chosen)
+        self.engine.recognizer = chosen
+        # Speech recorded while the failed model loaded is written by the new one: say so in history.
+        if self.record_settings is not None:
+            self.record_settings = replace(self.record_settings, recognizer=chosen)
+        if self._queued is not None:  # the same settings object; replaced too, for consistency
+            request_id, captured, queued_settings = self._queued
+            self._queued = (request_id, captured, replace(queued_settings, recognizer=chosen))
+        for segment in self._segments:
+            segment["settings"] = replace(segment["settings"], recognizer=chosen)
+        if self.settings_path.exists():
+            self._save_model_choice()  # an earlier save named the failed model; it stays automatic
+        self.window.apply_settings(self.settings)
+        try:
+            self._start_engine()
+        except Exception as exc:
+            self.handle_event({"kind": "error", "request_id": None, "fallback": False,
+                               "message": f"Could not start engine: {exc}"})
+            return True
+        self.set_status(f"{models.get(failed).label} could not start on this computer, so "
+                        f"{models.get(chosen).label} is loading instead.")
+        return True
+
+    def _save_model_choice(self) -> None:
+        """Save only the model and its automatic state onto the saved settings, so nothing else in
+        memory (a shortcut given for this launch only) is written without the user saving it."""
+        try:
+            saved = load_settings(self.settings_path)  # the defaults when there is no file yet
+            save_settings(self.settings_path, replace(saved, recognizer=self.settings.recognizer,
+                                                      automatic_model=self.settings.automatic_model))
+        except Exception as exc:  # the model still runs; only the next start would try the failed one
+            LOGGER.warning("Could not save the speech model: %s", exc)
 
     def _close_engine(self) -> None:
         self._engine_ready = False
@@ -556,6 +1006,11 @@ class TrayApplication(QObject):
             audio = self._last_captured
         self._queued = None
         self._last_captured = None
+        waiting = list(self._segments)
+        self._segments.clear()
+        inflight, self._segment_inflight = self._segment_inflight, None
+        for segment in ([inflight] if inflight and not inflight.get("dropped") else []) + waiting:
+            self._segment_failed(segment, reason)  # hands-free utterances not yet transcribed
         if audio is None or audio.duration < 0.15 or self.history.limit <= 0:
             return
         entry = HistoryEntry(text="", raw_text="", model=self.engine.recognizer, processing_seconds=0.0,
@@ -588,6 +1043,9 @@ class TrayApplication(QObject):
         self.session.complete(pending["request_id"])
         self.window.transcript.setPlainText(text)
         self.window.details.setText(f"{pending['seconds']:.2f}s · {pending['chunks']} segment(s)")
+        if text:
+            self.window.show_last(text)
+            self._last_text = text
         notes = [note] if note else []
         if not text:
             self.set_status("No speech detected. Ready.")
@@ -604,22 +1062,33 @@ class TrayApplication(QObject):
         else:
             try:
                 suffix = " " if self.record_settings.trailing_space else ""
-                if self.record_settings.insert_method == "paste":
-                    self._schedule_restore(paste_text(text + suffix, target))
+                if target == LATER:
+                    target = capture_target()  # the field that has the keyboard now
+                how = self._insert(text + suffix, target, self.record_settings)
+                language = pending.get("language")
+                chip = language if isinstance(language, str) and self._language_chip(self.record_settings) else None
+                LOGGER.info("Dictation %s (%d characters, %s)", how, len(text), self.record_settings.insert_method)
+                if how == "copied":
+                    notes.append("copied")
+                    self.set_status("Text copied. Press Ctrl+V where you want it.")
+                    self.indicator.display("Copied  ·  Ctrl+V to paste", self._screen(), state="done",
+                                           language=chip, hide_after_ms=2500)
                 else:
-                    insert_text(text + suffix, target)
-                self.set_status("Text inserted. Ready for your next dictation.")
-                LOGGER.info("Dictation inserted (%d characters, %s)", len(text), self.record_settings.insert_method)
-                self._auto_submit(target, notes)
+                    self.set_status("Text inserted. Ready for your next dictation.")
+                    self._flash_done(chip)
+                    self._auto_submit(target, notes)
             except Exception as exc:
                 notes.append("not inserted")
                 self.set_status(f"Text kept for copying: {exc}")
                 self.notice("Text was not fully inserted. Open the app to review and copy the transcript.")
+                self._flash_problem(self._recovery_hint())
                 LOGGER.warning("Insertion stopped (%s)", type(exc).__name__)
         self.session.target = None
         self.session.request_id = None
         if text:
             audio = pending.get("audio")
+            if target is not None:  # a microphone test is not a dictation
+                self._count(text, audio.duration if audio is not None else 0.0)
             entry = HistoryEntry(text=text, raw_text=pending["raw_text"],
                                  model=self.record_settings.recognizer,
                                  processing_seconds=pending["seconds"],
@@ -627,6 +1096,15 @@ class TrayApplication(QObject):
                                  note="; ".join(notes), audio=audio)
             self.history.add(entry)
             self._show_history(entry.id)
+
+    def _count(self, text: str, audio_seconds: float) -> None:
+        """Statistics are numbers only: how many words and how long, never the words."""
+        self.stats.add(text, audio_seconds)
+        self.window.show_stats(self.stats.summary())
+        try:
+            self.stats.save(self.stats_path)
+        except OSError as exc:
+            LOGGER.warning("Statistics not saved (%s)", type(exc).__name__)
 
     def _auto_submit(self, target, notes: list[str]) -> None:
         """Press Enter or Ctrl+Enter after a complete insertion, if the user asked for it."""
@@ -752,14 +1230,48 @@ class TrayApplication(QObject):
         finally:
             self._settings_open = False
         chosen = getattr(dialog, "chosen_model", None)
-        if accepted and chosen and chosen != self.settings.recognizer:
-            from dataclasses import replace as replace_settings
-            self._apply_settings(replace_settings(self.settings, recognizer=chosen))
+        if not accepted or not chosen:
+            return
+        if chosen != self.settings.recognizer:
+            self._apply_settings(replace(self.settings, recognizer=chosen), chose_model=True)
+        elif self.settings.automatic_model:
+            # Choosing the model that is already loading still makes it the user's own choice.
+            self.settings = replace(self.settings, automatic_model=False)
+            self._save_model_choice()
+
+    def self_test(self) -> None:
+        """The quick check: key, microphone and writing, tested for real in its own dialog."""
+        if self._settings_open or self.session.state in (State.RECORDING, State.PROCESSING):
+            return
+        self._settings_open = True  # the dictation key reports to the dialog instead of recording
+        try:
+            dialog = SelfTestDialog(self.settings, self.window, recorder_factory=self.recorder_factory,
+                                    engine_ready=self._engine_ready,
+                                    engine_label=models.get(self.settings.recognizer).label)
+            self._key_probe = dialog.key_event
+            dialog.exec()
+        finally:
+            self._key_probe = None
+            self._settings_open = False
+
+    def finish_onboarding(self) -> None:
+        self.window.set_onboarding(False)
+        if not self.settings.onboarded:
+            self._apply_settings(replace(self.settings, onboarded=True))
+
+    def _languages_chosen(self, codes: list) -> None:
+        """Languages ticked in the first-run guide apply at once."""
+        if not codes or self.session.state in (State.RECORDING, State.PROCESSING):
+            self.window.apply_settings(self.settings)  # put the ticks back as they were
+            return
+        self._apply_settings(replace(self.settings, spoken_languages=list(codes),
+                                     language=codes[0] if len(codes) == 1 else None))
 
     def cancel(self) -> None:
         processing = self.session.state == State.PROCESSING
         if self.session.state not in (State.RECORDING, State.PROCESSING):
             return
+        self._drop_segments()
         if processing and self._pending_post.pop(self.session.request_id or "", None) is not None:
             # Recognition already finished; only post-processing is running. Its late
             # result is ignored, and the loaded model can stay as it is.
@@ -803,6 +1315,7 @@ class TrayApplication(QObject):
         self.history.clear()
         self.window.transcript.clear()
         self.window.details.clear()
+        self.window.show_last("")
         self._show_history()
         self.set_status("Transcript cleared.")
 
@@ -810,6 +1323,7 @@ class TrayApplication(QObject):
         if self._settings_open or self.session.state in (State.RECORDING, State.PROCESSING):
             return
         self._settings_open = True
+        opened_with = self.settings.recognizer
         try:
             dialog = SettingsDialog(self.settings, self.window, self.root)
             accepted = dialog.exec()
@@ -825,11 +1339,23 @@ class TrayApplication(QObject):
                 system.set_autostart(wanted, system.autostart_command(self.root))
             except OSError as exc:
                 QMessageBox.warning(self.window, "Start with Windows", f"Could not change it: {exc}")
-        self._apply_settings(dialog.result_settings)
+        chosen = dialog.result_settings
+        picked = chosen.recognizer != opened_with
+        if not picked:
+            # The model was not touched in the dialog: keep the one running now, which a
+            # first-start fallback may have replaced while the dialog was open.
+            chosen = replace(chosen, recognizer=self.settings.recognizer)
+        self._apply_settings(chosen, chose_model=picked)
 
-    def _apply_settings(self, new) -> None:
-        """Save and apply settings, keeping the previous shortcut if the new one fails."""
+    def _apply_settings(self, new, chose_model: bool | None = None) -> None:
+        """Save and apply settings, keeping the previous shortcut if the new one fails.
+
+        `chose_model` says the user picked the model (by default: when it changed). Only that ends
+        an automatic first-start pick; any other save keeps it automatic."""
         old = self.settings
+        if chose_model is None:
+            chose_model = new.recognizer != old.recognizer
+        new = replace(new, automatic_model=old.automatic_model and not chose_model)
         new_listener = None
         try:
             if new.hotkey != old.hotkey or self._hotkey_error:
@@ -846,6 +1372,10 @@ class TrayApplication(QObject):
             self.hotkey = new_listener
             self._hotkey_error = None
         self.settings = new
+        if new.theme != old.theme:
+            self.palette = palette_for(new.theme)
+            theme.use(self.palette)
+            self.application.setStyleSheet(stylesheet(self.palette))
         self.window.apply_settings(new)
         self.indicator.position = new.overlay
         self.history.configure(new.history_size, self._history_path(new),
@@ -853,6 +1383,8 @@ class TrayApplication(QObject):
         self._sync_standby()
         if (new.ai_cleanup, new.ai_hotkey) != (old.ai_cleanup, old.ai_hotkey):
             self._sync_ai_hotkey()
+        if new.paste_last_hotkey != old.paste_last_hotkey:
+            self._sync_paste_last_hotkey()
         self._show_history()
         if new.recognizer != old.recognizer:
             self.session.reset(reload=True)
@@ -880,6 +1412,7 @@ class TrayApplication(QObject):
         self.hotkey.stop()
         self._sync_cancel_key(False)
         self._stop_ai_hotkey()
+        self._stop_paste_last_hotkey()
         self._unmute()
         self.recorder = None if self.recorder is self.standby else self.recorder
         self._sync_standby()  # _closed is set, so this closes the always-on microphone

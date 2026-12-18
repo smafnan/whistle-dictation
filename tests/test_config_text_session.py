@@ -38,6 +38,7 @@ def test_settings_unicode_roundtrip_and_missing_defaults(tmp_path):
     {"cleanup": "yes"},
     {"terminal_punctuation": 1},
     {"trailing_space": None},
+    {"automatic_model": "false"},
     {"keywords": "needle"},
     {"keywords": [" "]},
     {"keywords": ["line\nbreak"]},
@@ -179,7 +180,8 @@ def test_new_settings_are_validated(changes):
 def test_handy_style_defaults_and_parakeet_choice_round_trip(tmp_path):
     defaults = Settings()
     assert (defaults.shortcut_mode, defaults.fuzzy_vocabulary, defaults.remove_fillers,
-            defaults.audio_feedback, defaults.recognizer) == ("hold_or_toggle", True, True, False, "turbo")
+            defaults.audio_feedback, defaults.recognizer) == ("hold_or_double_tap", True, True, False, "turbo")
+    assert defaults.hotkey == "RightCtrl"
     path = tmp_path / "settings.json"
     settings = Settings(recognizer="parakeet", shortcut_mode="push_to_talk", audio_feedback=True)
     save_settings(path, settings)
@@ -190,7 +192,8 @@ def test_older_settings_files_load_with_new_defaults(tmp_path):
     path = tmp_path / "settings.json"
     path.write_text(json.dumps({"hotkey": "Ctrl+Alt+Space", "recognizer": "whistle"}), encoding="utf-8")
     loaded = load_settings(path)
-    assert loaded.recognizer == "whistle" and loaded.shortcut_mode == "hold_or_toggle"
+    assert loaded.recognizer == "whistle" and loaded.shortcut_mode == "hold_or_double_tap"
+    assert loaded.hotkey == "Ctrl+Alt+Space"  # an existing shortcut is kept
 
 
 def test_correction_runs_before_replacements_and_formatting():
@@ -242,3 +245,40 @@ def test_sleeping_session_wakes_only_through_early_start_or_ready():
     assert session.state == State.RECORDING
     session.sleep()
     assert session.state == State.RECORDING
+
+
+
+@pytest.mark.parametrize("spec,canonical", [("rightctrl", "RightCtrl"), ("Caps Lock", "CapsLock"), ("f8", "F8"),
+                                            ("F23", "Copilot"), ("menu", "Menu"), ("ctrl+alt+space", "Ctrl+Alt+Space")])
+def test_single_keys_and_chords_are_both_valid_shortcuts(spec, canonical):
+    from whistle_dictation.keyhook import canonical_shortcut
+
+    assert canonical_shortcut(spec) == canonical
+    assert replace(Settings(), hotkey=spec).validate().hotkey == spec
+
+
+@pytest.mark.parametrize("spec", ["Space", "A", "Escape", "LeftCtrl", "F25", ""])
+def test_ordinary_keys_cannot_be_single_key_shortcuts(spec):
+    with pytest.raises(ConfigError):
+        replace(Settings(), hotkey=spec).validate()
+
+
+@pytest.mark.parametrize("languages", [[], ["en", "en"], ["xx"], "en", None])
+def test_spoken_languages_must_be_a_distinct_supported_list(languages):
+    with pytest.raises(ConfigError):
+        replace(Settings(), spoken_languages=languages).validate()
+
+
+def test_bilingual_settings_round_trip(tmp_path):
+    path = tmp_path / "settings.json"
+    settings = Settings(language=None, spoken_languages=["de", "en"])
+    save_settings(path, settings)
+    assert load_settings(path) == settings
+
+
+@pytest.mark.parametrize("changes", [{"handsfree_pause_ms": 100}, {"handsfree_pause_ms": 900.0},
+                                     {"handsfree_idle_seconds": 5}, {"handsfree_idle_seconds": 4000}])
+def test_hands_free_timings_are_validated(changes):
+    with pytest.raises(ConfigError):
+        replace(Settings(), **changes).validate()
+    assert replace(Settings(), handsfree_idle_seconds=0).validate().handsfree_idle_seconds == 0

@@ -13,6 +13,7 @@ import numpy as np
 
 from .audio import MAX_CAPTURE_SAMPLES, CapturedAudio, is_silent, split_audio, to_16khz
 from .config import Settings
+from .language import choose_language
 from .text import format_transcript
 
 MAX_AUDIO_BYTES = MAX_CAPTURE_SAMPLES * np.dtype(np.float32).itemsize
@@ -30,6 +31,9 @@ def recognize_detailed(model, samples: np.ndarray, settings: Settings,
     for index, chunk in enumerate(chunks, 1):
         if not is_silent(chunk):
             options = {"language": settings.language, "keywords": settings.keywords}
+            if settings.language is None and getattr(model, "accepts_candidates", False):
+                # Keep automatic detection inside the languages this user actually speaks.
+                options["candidates"] = list(settings.spoken_languages)
             if settings.translate_to_english and getattr(model, "supports_translation", False):
                 options["task"] = "translate"
                 # The language names the *spoken* language. "English" (the default) would
@@ -59,8 +63,12 @@ def transcribe_recording(model, captured: CapturedAudio, settings: Settings,
     started = time.perf_counter()
     result = recognize_detailed(model, to_16khz(captured), settings, progress)
     raw = result["text"]
-    return {"text": format_transcript(raw, settings, result["language"]) if raw else "",
-            "raw_text": raw, "language": result["language"],
+    # One language per dictation: the fixed one, else the recognizer's own detection when it
+    # is a language this user speaks, else a decision from the text (Parakeet reports none).
+    language = (choose_language(result["language"], raw, list(settings.spoken_languages), settings.language)
+                if raw else result["language"])
+    return {"text": format_transcript(raw, settings, language) if raw else "",
+            "raw_text": raw, "language": language,
             "seconds": time.perf_counter() - started, "chunks": result["chunks"]}
 
 
@@ -220,7 +228,8 @@ class EngineService:
                 if self._process.is_alive():
                     self._process.kill()
                     self._process.join(timeout=1)
-            self._process.close()
+            if not self._process.is_alive():  # one Windows could not end yet keeps its handle
+                self._process.close()
             self._process = None
         self._release_audio()
         for connection in (self._requests, self._responses):

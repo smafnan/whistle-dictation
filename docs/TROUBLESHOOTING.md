@@ -41,9 +41,31 @@ If the status says **Shortcut unavailable**, choose a different combination in
 shortcut. Saving a conflicting replacement shortcut does not discard the previous
 working configuration.
 
-The default is **Ctrl+Alt+Shift+Space**. Release the modifier keys after stopping
-recording: input delivery waits briefly for held modifiers and can stop if they
-remain pressed.
+The default is **Right Ctrl** on its own. With a key combination, release the
+modifier keys after stopping: input delivery waits briefly for held modifiers and
+can stop if they remain pressed.
+
+### The key does nothing
+
+Run **Quick check…** from the sidebar and press your key when it asks.
+
+- If the check never sees the key, something is consuming it before Windows hands it
+  on: a keyboard utility, a remapping tool, a game overlay or security software.
+  Choose another key with **Settings → General → Press a key…**, or use a
+  combination such as `Ctrl+Alt+D`, which does not need the keyboard hook.
+- A window running as administrator does not let a normal application see keys
+  pressed in it. Dictation into such windows needs the app to run elevated too.
+- On German and most European keyboards Right Alt is AltGr; choose a different key.
+- A short tap is ignored on purpose. Hold the key while speaking, or double-tap it
+  for hands-free.
+
+### The text does not appear
+
+- Click into the field and press **Alt+Shift+Z** to write the last dictation again.
+- Run **Quick check…** and use **Test writing**. If typing fails and pasting works
+  (or the other way round), choose the working one under **Settings → Output →
+  Insert by**. Terminals may need **Ctrl+Shift+V** or **Shift+Insert**.
+- The transcript is always kept under **History**, marked *not inserted*.
 
 ## Microphone does not record
 
@@ -138,8 +160,9 @@ $env:PYTHONPATH = Join-Path $PWD 'src'
 .\.venv\Scripts\python.exe -m whistle_dictation --smoke-test
 ```
 
-The doctor verifies model/runtime hashes, loads Whistle, checks a synthetic silent
-clip, enumerates input devices, and prints a JSON report. It does not open the
+The doctor verifies model/runtime hashes, loads the speech model the app uses (on
+a first start, the one it would pick, after trying GPU models in the speech
+worker), checks a synthetic silent clip, enumerates input devices, and prints a JSON report. It does not open the
 microphone or type text. The offscreen smoke check exercises GUI startup, a
 temporary native shortcut, the worker, and shutdown; it also does not record or
 insert text. The portable executable is a windowed build, so source commands are

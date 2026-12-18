@@ -21,8 +21,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Setup.ps1
 ```
 
 The setup script creates `.venv/`, installs `requirements-dev.lock.txt`, downloads
-the pinned native runtime and speech model, and runs the doctor. It requires exactly
-Python 3.12, even though package metadata permits a wider interpreter range.
+the pinned native runtime and speech models, and runs the doctor. It requires
+exactly Python 3.12, even though package metadata permits a wider interpreter range.
 Use the checked setup workflow for the supported development environment.
 
 | Option | Effect |
@@ -39,15 +39,24 @@ local pinned `models/` layout; use setup or the explicit download command.
 | Path | Responsibility |
 | --- | --- |
 | `src/whistle_dictation/app.py` | Tray/UI controller and coordination of capture, recognition, and delivery |
-| `src/whistle_dictation/ui.py` | Main window, passive indicator, settings dialog, and styling |
+| `src/whistle_dictation/ui.py` | Main window, welcome card, overlay pill, settings dialog, and quick check |
+| `src/whistle_dictation/theme.py` | Colour palettes (dark and light) and the stylesheet built from them |
+| `src/whistle_dictation/motion.py` | The frame clock and the springs every animation uses; switches motion off for tests and for Windows' reduced-motion setting |
+| `src/whistle_dictation/plate.py` | The plate of sand on the home page: grain simulation and its widget |
+| `src/whistle_dictation/widgets.py` | Self-painted controls: buttons, rail, key cap, counting numbers, page fade, title-bar tint |
 | `src/whistle_dictation/session.py` | State transitions, request identity, and stale-result rejection |
 | `src/whistle_dictation/audio.py` | Bounded microphone capture, resampling, silence handling, and segmentation |
 | `src/whistle_dictation/engine.py` | Single worker process, shared audio transport, deadlines, and cleanup |
-| `src/whistle_dictation/win32.py` | Global shortcut, destination capture, Unicode input, and single-instance guard |
+| `src/whistle_dictation/win32.py` | Key-combination shortcut, destination capture, caret position, Unicode input, and single-instance guard |
+| `src/whistle_dictation/keyhook.py` | Single-key shortcut (hold, double-tap, tap) through a low-level keyboard hook |
+| `src/whistle_dictation/language.py` | Spoken-language choice per recording and the matching style prompt |
+| `src/whistle_dictation/ovwhisper.py` | Whisper large-v3-turbo on an Intel GPU through OpenVINO GenAI |
+| `src/whistle_dictation/transcribecpp.py` | GGUF models (Cohere Transcribe 2 and its Nano) through transcribe.cpp on any GPU with a Vulkan driver; voice filter before decoding |
+| `src/whistle_dictation/stats.py` | Word and time counters (numbers only, no text) |
 | `src/whistle_dictation/config.py` | Validated settings and atomic persistence |
 | `src/whistle_dictation/text.py` | Conservative cleanup and non-cascading phrase replacements |
 | `src/whistle_dictation/runtime.py` | Pinned downloads, artifact verification, and local runtime environment |
-| `tests/` | Audio, settings, formatting, state, native adapter, controller, and worker contracts |
+| `tests/` | Audio, settings, formatting, state, native adapter, controller, worker, motion and sand contracts |
 | `scripts/` | Verification, packaging, preview, and license collection helpers |
 | `WhistleDictation.spec` | PyInstaller one-folder windowed build |
 | `docs/` | User documentation, design, validation, and acceptance procedures |
@@ -124,10 +133,12 @@ $env:PYTHONPATH = Join-Path $PWD 'src'
 
 | Command | What it checks |
 | --- | --- |
-| `--doctor` | Artifact verification, actual model load, empty result on synthetic silence, input enumeration, and Win32 input layout |
-| `--smoke-test` | Offscreen Qt startup, temporary `Ctrl+Alt+Shift+F24` registration, spawned worker readiness, and clean shutdown |
+| `--doctor` | Artifact verification, actual model load, empty result on synthetic silence, input enumeration, and Win32 input layout. Without a settings file it checks the model a first start would pick; while the saved model is still the app's automatic pick it checks that saved model. GPU models are tried in the speech worker first, and like the app it moves past those that crash, fail or hang while loading (listed under `gpu_model_warnings`) |
+| `--smoke-test` | Offscreen Qt startup, temporary `Ctrl+Alt+Shift+F24` registration, spawned worker readiness, and clean shutdown. On a first start that loads a GPU model it saves that model to `data/settings.json`, as the app does |
 | `--transcribe` | Raw recognition of a supplied WAV of at most 30 seconds; no saved formatting/settings or insertion |
 | `--download-model` | Explicit online provisioning of the pinned runtime/model into the app root |
+| `--download-gpu` | Downloads the pinned GPU models this computer can run: Cohere Transcribe 2 Nano with a GPU that has a Vulkan driver, the Intel GPU Whisper model with an Intel GPU; downloads nothing and exits 0 without either |
+| `--download ID` | Downloads one pinned model from the catalog, for example `cohere` for the full Cohere Transcribe 2 (2.35 GB) |
 
 These checks do not record live audio or type into another application. Run the
 synthetic multi-segment speech check separately:
@@ -147,6 +158,48 @@ of the intended user's accent, microphone, or stop-to-editor latency.
 For live end-to-end checks, follow [ACCEPTANCE.md](ACCEPTANCE.md), record the actual
 application/device versions and outcomes, and update validation evidence separately
 from automated results.
+
+## Measure the engines
+
+[BENCHMARKS.md](BENCHMARKS.md) holds the speed and word error rate of every engine
+on the same recordings. To repeat it on another computer or with your own
+recordings, write a manifest (a JSON list of `id`, `audio`, `reference` and
+`language`) and run one engine per process while the computer is idle:
+
+```powershell
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe scripts\benchmark_engines.py en.json de.json --recognizer turbo_gpu --output turbo_gpu.json
+.\.venv\Scripts\python.exe scripts\benchmark_engines.py en.json de.json --recognizer parakeet --output parakeet.json
+.\.venv\Scripts\python.exe scripts\benchmark_engines.py en.json de.json --recognizer cohere_nano --output cohere_nano.json
+```
+
+`--recognizer` takes any model id in the catalog, including `cohere` and
+`cohere_nano`. Add `--spoken en de` to leave the language open between those
+languages, as the app does with both ticked. The report counts recognized languages
+only for engines that report one, so the two Cohere models get no language count.
+The report holds numbers only. Recordings and manifests stay outside git.
+
+`scripts\benchmark_transcribe_cpp.py` runs a GGUF speech model file through
+transcribe.cpp, including files this app does not ship, such as other models from
+Handy's catalog. It reads the same manifests, scores the same way and keeps the same
+timing rules as `benchmark_engines.py`, but hands each clip whole to the engine,
+without the app's silence gate, 28-second split or voice filter. transcribe-cpp is a
+project dependency, so the script runs in the project's `.venv`:
+
+```powershell
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe scripts\benchmark_transcribe_cpp.py en.json de.json --model model.gguf --device gpu --output gguf.json
+```
+
+`--device cpu` runs the model on the processor instead, and `--auto-language` leaves
+the language to the model.
+
+## See the interface without a desktop session
+
+`scripts\preview.py` renders `docs/app-preview.png` on Qt's offscreen platform and
+steps the animation clock by hand, so the picture shows the sand as it looks in
+use. Set `WHISTLE_MOTION=off` to run the app itself without animation; turning
+off *Animation effects* in Windows does the same.
 
 ## Build the portable application
 
@@ -178,7 +231,11 @@ The script reads the project version and writes
 `releases/WhistleDictation-v0.1.0-windows-x64.zip` plus `releases/SHA256SUMS.txt`
 for this version. It checks the AMD64 manifest and required files, keeps the
 complete portable folder layout, and excludes `data/`, logs, WAV files, and
-common sensitive file types. Generated archives belong in release assets rather
+common sensitive file types. Under `models/` it ships only what `Build.ps1` placed
+there; models downloaded by running the build (for example the Cohere models from
+Settings → Models) are left out and listed. The required files include the
+transcribe.cpp native library, its Vulkan backend, the `entry_points.txt` it is
+found by, and its licence. Generated archives belong in release assets rather
 than source commits. Review the actual archive contents before uploading it.
 
 Validate the packaged build's startup, local artifact load, and clean shutdown

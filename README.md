@@ -1,12 +1,21 @@
 # Whistle Dictation
 
-Local speech-to-text for Windows. Click a textbox, hold **Ctrl+Alt+Shift+Space**
-while you speak and let go, or tap it once to start and again to stop. Speech is
-recognized on your computer by Whisper large-v3-turbo by default; Parakeet (several
+Local speech-to-text for Windows with one key. Click a textbox, hold **Right Ctrl**,
+speak, and let go: the words are written where the cursor is. Double-tap the key to
+dictate hands-free, sentence by sentence. Tick the languages you speak (for example
+English and German) and each dictation is written in the language you used, with
+the same key and no switching.
+
+Speech is recognized on your computer. On a graphics processor with a Vulkan driver,
+Cohere Transcribe 2 Nano answers in about 0.1 to 0.2 seconds, and Cohere
+Transcribe 2 in about 0.2 to 0.5 seconds with about half the errors of Whisper
+large-v3-turbo on the German audiobook clips in the [benchmarks](docs/BENCHMARKS.md).
+Both were measured on a laptop with an Intel Arc GPU, the only GPU tried so far.
+Whisper large-v3-turbo runs on an Intel GPU or on the CPU, and Parakeet (several
 times faster on a CPU), Whisper small (which can translate) and the compact Whistle
 model are available in Settings.
 
-**Version 0.4.0 · Experimental · Windows AMD64**
+**Version 0.5.0 · Experimental · Windows AMD64**
 
 [Download Windows release](https://github.com/smafnan/whistle-dictation/releases/latest)
 · [User guide](docs/USER_GUIDE.md)
@@ -16,20 +25,40 @@ model are available in Settings.
 
 ## What it does
 
-- Global hotkey: hold to talk, tap to keep recording, or press-to-toggle; Escape cancels.
-- Five offline models with in-app, checksum-verified downloads, and **Check my voice**,
-  which compares every downloaded model on sentences you read and lets you pick the best.
-- Recording overlay with a live level meter and "too quiet" / "too loud" warnings.
+- One key of your choice (Right Ctrl by default, picked by pressing it) or a key
+  combination: hold to talk, double-tap for hands-free, Escape cancels.
+- Hands-free dictation that writes each sentence when you pause and keeps listening.
+- Several languages at once: each dictation is written in the language spoken.
+- Eight offline models with in-app, checksum-verified downloads, including Cohere
+  Transcribe 2 and Cohere Transcribe 2 Nano on a GPU and Whisper large-v3-turbo on
+  an Intel GPU, and **Compare models**, which scores every downloaded model on
+  sentences you read.
+- An overlay pill with a live ribbon of grains that shows listening, hands-free,
+  writing and inserted, warns about a quiet or clipping microphone, and never takes
+  focus.
+- **Quick check**: tests your key, the microphone, and typing and pasting into a text
+  field, and tells you which works on your PC.
+- An animated interface built around a plate of sand that your voice arranges, in
+  dark and light themes; a first-run guide; local statistics (numbers only).
+- Measured speed and accuracy of every engine: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 - Personal dictionary with near-miss correction, filler-word removal, exact
   replacements, and optional AI clean-up through a local (Ollama) or online model.
 - History of recent dictations; re-transcribe any of them with another model.
 - Text typed into the focused field after checking it did not change; optional
-  paste (clipboard restored, kept out of Win+V history) and Enter / Ctrl+Enter.
+  paste (clipboard restored, kept out of Win+V history), copy-only, and
+  Enter / Ctrl+Enter. **Alt+Shift+Z** writes the last dictation again.
 - Optional start with Windows, always-open microphone with 0.3 s pre-roll, speaker
   muting while recording, idle model unloading, sound themes, and command-line control.
 
-All recognizers run speech locally. Setup downloads Whisper Turbo (about 1.62 GB)
-and Parakeet (about 0.67 GB); other models download from **Settings → Models**.
+All recognizers run speech locally. Setup downloads Whisper Turbo (about 1.62 GB),
+Parakeet (about 0.67 GB) and the GPU models your computer can run: Cohere
+Transcribe 2 Nano (about 0.53 GB) with a GPU that has a Vulkan driver, and the
+Intel-GPU Whisper model (about 0.83 GB) with an Intel GPU. Other models, including
+the full Cohere Transcribe 2 (about 2.35 GB), download from **Settings → Models**.
+On first start the app uses Cohere Transcribe 2 if it is installed and can run,
+otherwise Nano, otherwise the Intel-GPU Whisper model, otherwise Whisper Turbo on
+the CPU. If the GPU model it picks cannot start, it loads the next one, tells you
+and keeps that one. A model downloaded later is chosen in **Settings → General**.
 Live text while you speak, meeting captions and model fine-tuning remain future work.
 
 ## Install
@@ -63,25 +92,29 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Setup.ps1 -SkipDev
 ```
 
 Setup creates `.venv/`, installs locked dependencies, and downloads the pinned
-Whistle runtime, Whisper Turbo and Parakeet models. It verifies their hashes and
-loads the selected engine. Allow several gigabytes for model/app files and temporary
-download space. Dictation uses local files after setup. Omit `-SkipDev` to install
-development tools too.
+Whistle runtime, Whisper Turbo and Parakeet models, plus the GPU models your
+computer can run (see above). It verifies their hashes and loads the selected
+engine. Allow several gigabytes for model/app files and temporary download space.
+Dictation uses local files after setup. Omit `-SkipDev` to install development
+tools too.
 
 ## First dictation
 
-1. In the app, click **Test microphone**, speak a short sentence, and click
-   **Stop recording**. Review the transcript; this test never types into another app.
-2. Open Notepad and click inside its text area.
-3. Hold **Ctrl+Alt+Shift+Space**, speak, then let go. A quick tap instead keeps
-   recording until you tap the shortcut again.
-4. Keep the same field focused until processing completes and your text appears.
+1. The home page shows a short guide the first time. Tick the languages you
+   dictate in, then click in the practice box, hold **Right Ctrl**, say a sentence
+   and let go. Your words appear in the box.
+2. Click **Run a quick check…** once: it confirms that Windows delivers your key,
+   that the microphone hears you, and that typing and pasting work on this PC.
+3. Open any application, click into a text field, hold **Right Ctrl** and speak.
+4. For longer text, double-tap **Right Ctrl** and talk; each sentence is written
+   when you pause. Press the key once to finish.
 
-Click **Check my voice…** to see which downloaded model understands you best, and
-open **Settings** for the shortcut behaviour, microphone, language, vocabulary,
-insertion, AI clean-up, and the other options.
-If Windows reports that the shortcut is unavailable, choose another. Closing the
-window keeps the app running in the tray; use the tray menu's **Quit** to exit.
+To use another key, open **Settings → General**, click **Press a key…** and press
+it. **Compare models…** shows which downloaded model understands you best.
+If text does not appear somewhere, click the field and press **Alt+Shift+Z** to
+write the last dictation again, or switch to pasting in **Settings → Output**.
+Closing the window keeps the app running in the tray; use the tray menu's **Quit**
+to exit.
 
 Read the [user guide](docs/USER_GUIDE.md) for daily use, settings, cancellation, and
 recovering a transcript. Use [troubleshooting](docs/TROUBLESHOOTING.md) for setup,
@@ -100,6 +133,8 @@ the default is Ollama on this computer. API keys are read from an environment
 variable you name and never stored.
 
 `data/settings.json` stores your settings, dictionary, and replacements.
+`data/stats.json` stores five numbers for the home page (word counts, speaking
+time, the date of the "today" count) and never any text.
 `data/app.log` contains bounded, rotating operational logs such as durations,
 character counts, and error categories, without speech text, audio, dictionary
 entries, or window titles. Source installs keep `data/` in the project; portable
@@ -117,6 +152,11 @@ audio is divided into clips of at most 28 seconds, then combined for delivery.
 Recording ends at the configured limit (five minutes by default) or a 96 MB raw
 sample budget. That budget is not the application's total memory usage.
 
+A single dictation key is read through a low-level keyboard hook, as other
+dictation and hotkey tools do. The hook looks only for that one key, ignores
+simulated keystrokes, and stores or sends nothing; security software may still ask
+about it.
+
 Insertion checks the foreground window, focused native control, and process.
 Browser and Electron fields can share native handles, so switching visual fields
 within a window is not reliably detected. Some applications, especially elevated
@@ -126,10 +166,11 @@ before copying after partial delivery.
 
 The initial build passed **156 automated tests and 19 subtests**, native model
 diagnostics, synthetic speech recognition, and source/portable startup checks.
-Version 0.4.0 passes **371 automated tests and 19 subtests** from source; its
-portable build has not been produced yet. Native checks are listed in the
-[changelog](CHANGELOG.md); live microphone use, pasting and Enter in real
-applications still need desktop checks.
+Version 0.5.0 passes **611 automated tests and 19 subtests** from source; its
+portable build has not been produced yet. Measurements and what has not been
+checked by hand are listed in the [changelog](CHANGELOG.md): physical key presses,
+a live microphone, and typing and pasting into real applications still need the
+in-app **Quick check** on your desktop.
 Live microphone quality and actual insertion into your intended applications
 remain desktop acceptance work. Those results are recorded in the
 [validation record](docs/VALIDATION.md), with a reproducible manual checklist in
@@ -146,6 +187,7 @@ is established by the synthetic speech results.
 | [Architecture and delivery plan](docs/ARCHITECTURE.md) | Components, lifecycle, design decisions, and future validation |
 | [Acceptance checklist](docs/ACCEPTANCE.md) | Application compatibility, live speech, and performance evaluation |
 | [Validation record](docs/VALIDATION.md) | Measured results and outstanding manual checks |
+| [Benchmarks](docs/BENCHMARKS.md) | Speed and word error rate of every engine on the same English and German recordings |
 | [Runtime findings](docs/runtime-findings.md) | Pinned Whistle API, artifacts, hashes, and integration constraints |
 | [Accuracy upgrade investigation](docs/ACCURACY_UPGRADE.md) | Accent-focused English evaluation and recognition adaptation plan |
 | [Third-party components](THIRD_PARTY.md) | Dependency attribution and bundled license resources |
