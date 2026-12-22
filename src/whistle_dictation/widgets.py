@@ -1,4 +1,5 @@
-"""Controls that move: buttons that follow the pointer, a key that goes down, numbers that count.
+"""Controls that move: buttons that follow the pointer, a key that goes down, numbers that count,
+ticks that draw themselves and the rows of the history list.
 
 Each control paints itself from the palette in use and owns a few springs (see
 motion.py). State changes at once; the springs only show it, so everything here
@@ -11,7 +12,10 @@ from collections.abc import Callable
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen, QRadialGradient
-from PySide6.QtWidgets import QComboBox, QFrame, QLabel, QPushButton, QSizePolicy, QSpinBox, QWidget
+from PySide6.QtWidgets import (
+    QAbstractItemView, QCheckBox, QComboBox, QFrame, QLabel, QListWidget, QPushButton, QSizePolicy, QSpinBox, QStyle,
+    QStyledItemDelegate, QWidget,
+)
 
 from . import theme
 from .motion import Motion, Spring, mix
@@ -266,6 +270,175 @@ class Choice(QComboBox):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(QPen(colour, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         painter.drawPath(chevron)
+        painter.end()
+
+
+class Tick(QCheckBox):
+    """A checkbox that paints itself: the box fills with the accent and the tick is drawn in."""
+
+    BOX, GAP = 18.0, 9.0
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._keyboard = False
+        self._motion = Motion(self, hover=Spring(0.0, 300, 30), on=Spring(0.0, 380, 28))
+        self.toggled.connect(lambda checked: self._motion.to("on", 1.0 if checked else 0.0))
+
+    def sizeHint(self) -> QSize:
+        self.ensurePolished()
+        metrics = self.fontMetrics()
+        return QSize(round(self.BOX + self.GAP + metrics.horizontalAdvance(self.text()) + 6),
+                     max(26, metrics.height() + 8))
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+    def hitButton(self, position) -> bool:
+        return self.rect().contains(position)  # the words tick the box as well
+
+    def enterEvent(self, event) -> None:
+        self._motion.to("hover", 1.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._motion.to("hover", 0.0)
+        super().leaveEvent(event)
+
+    def focusInEvent(self, event) -> None:
+        self._keyboard = event.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason,
+                                            Qt.FocusReason.ShortcutFocusReason)
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event) -> None:
+        self._keyboard = False
+        super().focusOutEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        p = theme.active()
+        on = min(1.0, max(0.0, self._motion["on"]))
+        hover = self._motion["hover"] if self.isEnabled() else 0.0
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        box = QRectF(1.0, (self.height() - self.BOX) / 2, self.BOX, self.BOX)
+        if self.isEnabled():
+            fill = blend(p.surface, p.accent, on)
+            edge = blend(blend(p.border_strong, p.accent, hover), p.accent, on)
+            mark, words = QColor(p.accent_text), QColor(p.text)
+        else:
+            fill, edge = blend(p.window, p.border, on), QColor(p.border)
+            mark, words = QColor(p.faint), QColor(p.faint)
+        painter.setPen(QPen(edge, 1.2))
+        painter.setBrush(fill)
+        painter.drawRoundedRect(box, 5.5, 5.5)
+        if on > 0.02:  # two strokes, drawn as far as the spring has come
+            start = QPointF(box.left() + 4.4, box.center().y() + 0.6)
+            corner = QPointF(box.left() + 7.7, box.bottom() - 5.0)
+            end = QPointF(box.right() - 4.2, box.top() + 5.4)
+            down, up = min(1.0, on / 0.4), max(0.0, (on - 0.4) / 0.6)
+            tick = QPainterPath(start)
+            tick.lineTo(start + (corner - start) * down)
+            if up > 0:
+                tick.lineTo(corner + (end - corner) * up)
+            painter.setPen(QPen(mark, 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(tick)
+        if self._keyboard and self.hasFocus():
+            painter.setPen(QPen(QColor(p.accent), 1.4))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(box.adjusted(-2.5, -2.5, 2.5, 2.5), 7.5, 7.5)
+        painter.setPen(words)
+        painter.setFont(self.font())
+        left = self.BOX + self.GAP + 1
+        painter.drawText(QRectF(left, 0, self.width() - left, self.height()),
+                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text())
+        painter.end()
+
+
+class HistoryRows(QStyledItemDelegate):
+    """One dictation in the history list: when it was said, its words, and under them the model
+    that wrote them. What went differently (not inserted, re-transcribed) is a small label."""
+
+    ROW = 62
+    DETAILS = Qt.ItemDataRole.UserRole + 1  # {"when", "text", "meta", "note", "alert", "spoken"}
+
+    def sizeHint(self, _option, _index) -> QSize:
+        return QSize(240, self.ROW)
+
+    def paint(self, painter, option, index) -> None:
+        p = theme.active()
+        details = index.data(self.DETAILS) or {}
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(option.rect).adjusted(1, 2, -1, -2)
+        painter.setPen(Qt.PenStyle.NoPen)
+        if selected:
+            painter.setBrush(QColor(p.accent_soft))
+            painter.drawRoundedRect(rect, 11, 11)
+            painter.setBrush(QColor(p.accent))
+            painter.drawRoundedRect(QRectF(rect.left() + 5, rect.top() + 13, 3, rect.height() - 26), 1.5, 1.5)
+        elif hovered:
+            painter.setBrush(QColor(p.raised))
+            painter.drawRoundedRect(rect, 11, 11)
+        when_width = 64.0
+        left, right = rect.left() + 18 + when_width, rect.right() - 14
+        painter.setPen(QColor(p.accent if selected else p.muted))
+        painter.setFont(display_font(15, 500))
+        painter.drawText(QRectF(rect.left() + 18, rect.top() + 9, when_width, 22),
+                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, details.get("when", ""))
+        words = QFont(option.font)
+        painter.setFont(words)
+        painter.setPen(QColor(p.text if details.get("spoken", True) else p.muted))
+        text = details.get("text") or str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+        painter.drawText(QRectF(left, rect.top() + 9, right - left, 22),
+                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                         QFontMetricsF(words).elidedText(text, Qt.TextElideMode.ElideRight, right - left))
+        small = QFont(option.font)
+        small.setPixelSize(12)
+        metrics = QFontMetricsF(small)
+        painter.setFont(small)
+        note, taken = details.get("note", ""), 0.0
+        if note:
+            taken = metrics.horizontalAdvance(note) + 18
+            label = QRectF(right - taken, rect.bottom() - 28, taken, 20)
+            tone = QColor(p.warning if details.get("alert") else p.accent)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(blend(p.surface, tone, 0.14))  # the same on a plain, hovered or selected row
+            painter.drawRoundedRect(label, 10, 10)
+            painter.setPen(tone)
+            painter.drawText(label, Qt.AlignmentFlag.AlignCenter, note)
+            taken += 10
+        painter.setPen(QColor(p.muted))
+        room = max(0.0, right - left - taken)
+        painter.drawText(QRectF(left, rect.bottom() - 28, room, 20),
+                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                         metrics.elidedText(details.get("meta", ""), Qt.TextElideMode.ElideRight, room))
+        painter.restore()
+
+
+class HistoryList(QListWidget):
+    """The history as two-line rows. While it is empty it says what will appear here."""
+
+    def __init__(self):
+        super().__init__()
+        self.empty_text = ""
+        self.setItemDelegate(HistoryRows(self))
+        self.setUniformItemSizes(True)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setMouseTracking(True)
+        self.viewport().setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if self.count() or not self.empty_text:
+            return
+        painter = QPainter(self.viewport())
+        painter.setPen(QColor(theme.active().muted))
+        painter.drawText(QRectF(self.viewport().rect()).adjusted(28, 20, -28, -20),
+                         int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), self.empty_text)
         painter.end()
 
 

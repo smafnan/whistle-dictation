@@ -1,5 +1,112 @@
 # Whistle Dictation architecture and delivery plan
 
+## Portable build, Start menu and model choice (0.6.0) — 22 December 2026
+
+**Portable build.** `Build.ps1` bundles three models: Whistle (17 MB), Cohere
+Transcribe 2 Nano (0.53 GB, GPU) and Parakeet TDT 0.6B v3 (0.67 GB, CPU). CPU
+Whisper large-v3-turbo (1.62 GB) is no longer bundled, so that the ZIP stays under
+GitHub's 2 GiB limit for a release file; every other model is downloaded in the
+app under Settings → Models. With the first-start order described below, a fresh
+portable copy starts on Nano when the PC has a GPU with a Vulkan driver that fits
+it, and on Parakeet v3 otherwise. PyInstaller empties its output folder, so
+`Build.ps1` first moves the `data` folder and the models of an existing build
+aside to `dist\WhistleDictation.kept` and puts them back afterwards. It refuses
+to run while the app is running from `dist\WhistleDictation`, and while a `.kept`
+folder is left over from an interrupted build. `-LocalModels` hard-links, or
+copies, every other model folder of the project's `models\` into the build, for
+use on the development PC without downloading again. `PackageRelease.ps1` still
+packages only the three bundled models, by name, prints the size of the ZIP and
+warns at 2 GiB or more. `collect_licenses.py` now also ships
+`licenses\Cohere-Transcribe-Apache-2.0.txt` and
+`licenses\Cohere-Transcribe-NOTICE.txt`; the notice comes from
+`models/COHERE-NOTICE.txt`, which is kept in git.
+
+**Icon and taskbar identity.** The executable's icon is `assets/whistle.ico`,
+named in the spec and written by `scripts/make_icon.py` from `ui.icon_pixmap`,
+the drawing the tray icon uses. `system.identify_application` sets the Windows
+AppUserModelID `Whistle.Dictation` before the `QApplication` is created, so the
+app's windows group under its own taskbar icon, also when it runs from source.
+
+**Start menu.** Settings → Advanced → Windows has the checkbox *Show Whistle
+Dictation in the Start menu*. `system.set_start_menu` writes or removes one
+per-user shortcut,
+`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Whistle Dictation.lnk`,
+which starts this copy of the app: the executable in a portable build, `Run.cmd`
+from source. `create_shortcut` and `read_shortcut` call the
+shell's `IShellLinkW` and `IPersistFile` through ctypes, with the vtable slots
+taken from `shobjidl_core.h`. `start_menu_enabled(root)` and
+`autostart_enabled(root)` answer for this copy only: the shortcut's target, or the
+command in the `Run` key, must be the one this copy would write. After the folder
+has moved, or in a second copy of the app, both boxes therefore show as unticked,
+and ticking one and saving replaces the old entry. The controller writes only when
+a box differs from that answer, so saving other settings in one copy never removes
+or redirects the entry of another. A shortcut that cannot be written is reported,
+and the other settings are still saved.
+
+**Model choice.** On the Models tab every downloaded model this PC can run,
+except the one already selected, has a *Use this model* button. It sets the Speech model list of the General tab
+(`SettingsDialog._use_model`), so there is one selection, and it is used after
+Save. `ModelsPanel` keeps `selected`, the model running now, and `chosen`, the
+one Save would write; a card's status is *Installed · in use*, *Installed ·
+selected, Save to use it*, *Installed* or *Not downloaded*. The card of
+`models.best_here()`, the first model in the preference order that this PC can
+run, installed or not, is marked *Best for this PC*. A GPU model for which
+`models.known_usable` answers False says *Needs a graphics processor this PC does
+not have* and offers no download.
+
+**First-run offer.** `models.upgrade(root, current)` returns `best_here()` when
+that model needs a GPU, ranks above the model in use and is not downloaded;
+otherwise None. While the first-run guide is open, the controller shows it as one
+line (for example "Cohere Transcribe 2 is the most accurate model this PC can
+run.") with a button such as *Download 2.4 GB…*. In the guide the line takes the
+place of the quick-check button, which the sidebar has as well. The button opens
+Settings on the Models tab (`SettingsDialog(download=…)`) and starts the
+download; when it finishes the model is selected, and Save starts using it. The
+controller works the offer out again after Settings closes and after settings
+change, and never shows it once the guide is done.
+
+**GPU questions in the background.** `__main__.main` starts a thread that calls
+`models.warm_gpus`, which asks both GPU questions (GGUF and OpenVINO) once per
+start through the short-lived probe process described below. `models.gpus` holds
+a lock, so the thread and a window that asks meanwhile share one probe.
+`gpus_known`, `known_usable`, `best_here` and `upgrade` never ask: they answer
+from what is known, and the last three return None while a question is open. The
+Models tab and the first-run guide use only these and look again until the
+answers are there, so they never wait for a graphics driver. The first-start
+choice (`recommended`) and the model note on the General tab still call `usable`,
+which waits for an open question.
+
+**First-start fallback.** `models.fallback(root, failed)` returns the first
+installed and usable model below `failed` in the preference order (`cohere`,
+`cohere_nano`, `turbo_gpu`, `turbo`, `parakeet`, `whisper_small`, `parakeet_en`,
+`whistle`), or None when nothing is left. `recommended(root)` is `fallback(root)`
+without a failed model, with `turbo` when none is installed.
+`TrayApplication._fall_back` uses `fallback` when the automatically picked GPU
+model cannot start. The choice only moves down, so a later start cannot climb back
+to a model that failed before. The new pick is saved at once, still marked
+`automatic_model` until it has run, so quitting while it loads does not bring the
+failed model back at the next start.
+
+**Doctor.** `--doctor` no longer loads a model in its own process.
+`__main__.worker_check` starts an `EngineService` worker for the model, the same
+process type and deadlines the app uses (90 seconds to load, then the inference
+limit), waits until it is ready, sends it one second of faint noise and expects
+empty text. Faint noise is used because zeros stop at the app's own silence gate
+and never reach the model's voice filter. The model is loaded once. Without a
+settings file the doctor checks the model a first start would use; with a saved
+pick still marked automatic it checks that pick. When such a model needs a GPU
+and fails, the doctor follows `models.fallback` downwards and reports each
+failure under `gpu_model_warnings`. A model the user chose, or a CPU model, is
+never replaced: its failure is the result.
+
+**GPU model warm-up.** While loading, `GgufRecognizer` already made one short run
+to prepare the GPU programs. It now also runs once on `WARM_SECONDS` (28) seconds
+of silence, the longest piece a dictation is cut into. Running out of graphics
+memory in this second run does not fail the load. Measured on the development
+laptop (Intel Arc 140V): the first dictation after loading Cohere Transcribe 2
+took 1.9 s after an 8-second recording before, and 0.3 s now; loading takes about
+0.6 s longer. Nano was not affected (0.2 s both ways).
+
 ## One key, hands-free and the new interface (0.5.0) — 15 December 2026
 
 **Key input.** `keyhook.py` adds a second listener beside `GlobalHotkey`: a
@@ -81,14 +188,17 @@ probes of one app run share `PROBE_SECONDS` (20 seconds) of waiting
 an engine asked after the time is used up, or whose probe does not answer within
 what is left, counts as having no GPU for the run. For
 GGUF models it also checks the memory, with the same rule as `gpu_device`. The
-settings dialog asks the same cached question; when nothing has asked yet in this
-run, the first GPU model picked there waits for the probe (0.3 to 0.8 seconds
-measured).
+settings dialog asks the same cached question. Since 0.6.0 both questions are
+asked in a background thread when the app starts and the Models tab does not wait
+for them (see the 0.6.0 section above); a GPU model picked in the Speech model
+list of the General tab still waits for a probe that has not answered yet (0.3 to
+0.8 seconds measured).
 
 A first-start model that needs a GPU and then fails to load is replaced:
-`TrayApplication._fall_back` loads `recommended(root, exclude=…)`, the next model
-in the order, keeps a waiting dictation queued for it, and says so in the status
-line. It does this only while `settings.automatic_model` is set and before any
+`TrayApplication._fall_back` loads `models.fallback(root, failed)`, the next
+installed model below the failed one in the order and never one above it (since
+0.6.0; before that, `recommended(root, exclude=…)`), keeps a waiting dictation
+queued for it, and says so in the status line. It does this only while `settings.automatic_model` is set and before any
 model has loaded in this run. A first start sets the flag with the recommended
 model; it is saved with any settings save, so a quit or crash during the first
 load leaves the pick automatic for the next start. Only a successful load or a
@@ -99,7 +209,8 @@ still loading. A saved choice is never swapped, and a failure after the model ha
 run goes through Retry as before. A recording, queued
 dictation or hands-free segment made while the failed model loaded is relabelled
 with the new model, so history names the model that wrote it. The new model is
-saved once it is ready (and at once if a settings file already exists), so the
+saved at once, still marked automatic until it has run (since 0.6.0; before that,
+once it was ready, or at once if a settings file already existed), so the
 next start does not try the failed model again. An automatic GPU pick that loads
 is saved too, even without a settings file, so a later start keeps it after a
 passing failure (Retry) instead of switching models for good; an automatic CPU
@@ -113,12 +224,12 @@ opened with, not with the current one.
 
 `--doctor` with no settings file checks the same first-start choice; with a saved
 pick still marked `automatic_model` it checks that saved pick, as the app would
-load it. It tries each
-GPU candidate in a real speech worker first (`start_failure`, through
-`EngineService`, with the worker's 90-second load deadline), so a driver crash or
-hang ends only the worker; it moves on as the app does and lists the failed models
-under `gpu_model_warnings`, then loads the model that started in its own process
-for the silence check.
+load it. Since 0.6.0 it loads the model once, in a real speech worker
+(`worker_check`, through `EngineService`, with the worker's 90-second load
+deadline), and makes its check there with one second of faint noise, so a driver
+crash or hang ends only the worker and no model loads in the doctor's own
+process. From a GPU model that fails it moves down the order as the app does and
+lists the failed models under `gpu_model_warnings`.
 
 **Text delivery.** `capture_target` now accepts a focused control in another
 process when it is a child of the foreground window (Store apps) and a window
@@ -188,7 +299,8 @@ Behaviour adopted from the open-source Handy dictation app, reimplemented here:
   SHA256 of all five files. Parakeet has no voice-activity filter, so audio first
   passes through the Silero VAD bundled with faster-whisper and only voiced spans
   are decoded. `engine.load_recognizer` is the single loader for the worker,
-  `--doctor`, `--transcribe` and `scripts/compare_recognizers.py`.
+  `--doctor`, `--transcribe` and `scripts/compare_recognizers.py`. Since 0.6.0
+  `--doctor` no longer calls it itself: it starts the worker, which does.
 - **Hold-or-toggle shortcut.** `RegisterHotKey` reports only presses, so after each
   press the hotkey thread polls the main key with `GetAsyncKeyState` and emits a
   release signal with the hold time. The controller only lets the release that
@@ -209,7 +321,7 @@ own voice and accent.
 
 ## Whisper Turbo update — 7 October 2026
 
-_Historical; the 0.3.0 and 0.4.0 sections above supersede its open items: Turbo download, inference and latency were later verified on the development machine._
+_Historical; the 0.3.0 and 0.4.0 sections above supersede its open items: Turbo download, inference and latency were later verified on the development machine. Since 0.6.0 the portable build no longer bundles this model; see the 0.6.0 section at the top._
 
 New source installs default to `turbo`: a revision-pinned
 Whisper large-v3-turbo CTranslate2 checkpoint, loaded on CPU with INT8 through

@@ -13,10 +13,19 @@ models do not belong in a commit.
 3. Run lint and unit tests, native doctor, offscreen smoke, and relevant acceptance
    checks. Synthetic speech checks are available through `scripts/VerifySpeech.ps1`.
 4. Build with `scripts/Build.ps1`. Keep the complete one-folder output together.
+   The build bundles three models: Whistle (17 MB), Cohere Transcribe 2 Nano
+   (0.53 GB) and Parakeet TDT 0.6B v3 (0.67 GB). CPU Whisper large-v3-turbo
+   (1.62 GB) is not bundled; users download it and every other model on the
+   Models tab of Settings. The executable takes its icon from
+   `assets/whistle.ico`; if the icon drawing changed, run `scripts/make_icon.py`
+   before building.
 5. Run the packaged smoke and doctor, then assemble the ZIP with
-   `scripts/PackageRelease.ps1`. Packaging excludes mutable `data/` and models
-   downloaded into the build folder after the build, and generates
+   `scripts/PackageRelease.ps1`. Packaging excludes mutable `data/` and every
+   model other than the three bundled ones (models added with
+   `Build.ps1 -LocalModels` or downloaded into the build folder), and generates
    `SHA256SUMS.txt` alongside the ZIP.
+6. Read the ZIP size the script prints. GitHub does not accept a release file of
+   2 GiB or more; the script warns at that size but does not stop.
 
 ## Publish
 
@@ -36,9 +45,14 @@ not automatically publish releases.
 ## Licenses and integrity
 
 The bundle must include the project MIT license, upstream dependency license
-resources, the model/runtime license, and the runtime manifest. Verify all local
-native artifacts before assembly. Upstream revisions and SHA256 pins are in
-`src/whistle_dictation/runtime.py` and `docs/runtime-findings.md`.
+resources, the model/runtime license, and the runtime manifest. For the bundled
+models it must also include `licenses/Cohere-Transcribe-Apache-2.0.txt`,
+`licenses/Cohere-Transcribe-NOTICE.txt` (from `models/COHERE-NOTICE.txt`) and
+`licenses/Parakeet-CC-BY-4.0-NOTICE.txt`. `scripts/collect_licenses.py` copies
+them during the build, and `scripts/PackageRelease.ps1` stops when one is missing.
+Verify all local native artifacts before assembly. Upstream revisions and SHA256
+pins are in `src/whistle_dictation/runtime.py`, `src/whistle_dictation/models.py`
+and `docs/runtime-findings.md`.
 
 The project does not currently provide reproducible byte-for-byte executable
 builds, code signing, or a Windows installer. Dependency and model pins support

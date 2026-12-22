@@ -12,25 +12,39 @@ from pathlib import Path
 from .runtime import app_directory, configure_environment, download_runtime, verify_runtime
 
 
-def start_failure(root: Path, model_id: str) -> str | None:
-    """Load a model the way the app does, in the speech worker; None once it is ready, else why not.
+def worker_check(root: Path, model_id: str, settings=None) -> dict:
+    """Load a model the way the app does, in the speech worker, and have it hear one second
+    without speech there. Returns {"load_seconds", "text"}, or {"error": why} when it fails.
 
-    A GPU driver that crashes or hangs while loading takes down only the worker, as in the app."""
+    Nothing loads in this process: a GPU driver that crashes or hangs takes down only the
+    worker, and the worker's own deadlines (90 s to load, then the inference limit) end the wait."""
+    import numpy as np
+
+    from .audio import CapturedAudio
+    from .config import Settings
     from .engine import EngineService
 
     service = EngineService(root)
     service.recognizer = model_id
+    # Faint noise, not zeros: zeros stop at the app's own silence gate, and this reaches the model's
+    # voice filter the way a quiet room does. It must come back as no text.
+    quiet = CapturedAudio((np.random.default_rng(0).standard_normal(16000) * 0.01).astype(np.float32), 16000)
+    report: dict = {}
+    started = time.perf_counter()
     try:
         service.start()
-        while True:  # poll() reports a crashed worker and the load deadline as errors
+        while True:  # poll() reports a crashed worker and both deadlines as errors
             for message in service.poll():
-                if message["kind"] == "ready":
-                    return None
                 if message["kind"] == "error":
-                    return message["message"]
+                    return {"error": message["message"]}
+                if message["kind"] == "ready":
+                    report["load_seconds"] = round(time.perf_counter() - started, 3)
+                    service.submit("doctor", quiet, settings or Settings())
+                elif message["kind"] == "result":
+                    return {**report, "text": message["text"]}
             time.sleep(0.05)
     except Exception as exc:
-        return str(exc)
+        return {"error": str(exc)}
     finally:
         try:
             service.close()
@@ -44,10 +58,8 @@ def doctor(root: Path) -> int:
     try:
         report["runtime"] = verify_runtime(root)
         configure_environment(root)
-        import numpy as np
         from .audio import input_devices
         from .config import load_settings
-        from .engine import load_recognizer
 
         from . import models
 
@@ -55,29 +67,26 @@ def doctor(root: Path) -> int:
         settings = load_settings(settings_path)
         # Without a settings file the first start uses the best model this computer can run:
         # check that one, and the fallback the app would use when a GPU model cannot load here.
-        # GPU models are tried in the speech worker first, so a driver fault cannot stop the check.
         # A saved pick the app made that has not run yet (settings.automatic_model) is checked
-        # the same way.
+        # the same way. A model the user chose is never swapped: its failure is the result.
         automatic = not settings_path.exists() or settings.automatic_model
         chosen = settings.recognizer if settings_path.exists() else models.recommended(root)
-        failed: list[str] = []
-        while automatic and models.get(chosen).needs_gpu:
-            reason = start_failure(root, chosen)
-            if reason is None:
+        while True:
+            check = worker_check(root, chosen, settings)
+            if "error" not in check:
                 break
-            report.setdefault("gpu_model_warnings", []).append(f"{models.get(chosen).label}: {reason}")
-            failed.append(chosen)
-            chosen = models.recommended(root, exclude=failed)
-        started = time.perf_counter()
-        model = load_recognizer(root, chosen)
+            following = models.fallback(root, chosen) if automatic and models.get(chosen).needs_gpu else None
+            if following is None:
+                raise RuntimeError(check["error"])
+            report.setdefault("gpu_model_warnings", []).append(f"{models.get(chosen).label}: {check['error']}")
+            chosen = following
         report["recognizer"] = models.get(chosen).label
-        report["load_seconds"] = round(time.perf_counter() - started, 3)
-        report["silence_result"] = model.transcribe(
-            np.zeros(16000, dtype=np.float32), language="en", keywords=[])
+        report["load_seconds"] = check["load_seconds"]
+        report["silence_result"] = {"text": check["text"]}
         report["microphones"] = input_devices()
         from .win32 import INPUT
         report["input_struct_bytes"] = ctypes.sizeof(INPUT)
-        report["ok"] = report["silence_result"]["text"] == ""
+        report["ok"] = check["text"] == ""
     except Exception as exc:
         report["error"] = str(exc)
     try:
@@ -178,6 +187,9 @@ def main(argv: list[str] | None = None) -> int:
     from .control import ControlServer, send_command
     from .win32 import NativeError, SingleInstance
 
+    from .system import identify_application
+
+    identify_application()
     application = QApplication([sys.argv[0]])
     application.setQuitOnLastWindowClosed(False)
     application.setApplicationName("Whistle Dictation")
@@ -199,6 +211,12 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             raise
         setup_logging(root)
+        if not args.smoke_test:
+            # What this computer's GPU can run is asked in the background, so that Settings and
+            # the first-run guide never wait for a graphics driver.
+            import threading
+            from . import models
+            threading.Thread(target=models.warm_gpus, name="whistle-gpu-warm-up", daemon=True).start()
         controller = TrayApplication(application, root, hidden=args.hidden or args.smoke_test or bool(verb),
             hotkey_override=args.hotkey or ("Ctrl+Alt+Shift+F24" if args.smoke_test else None))
         if not args.smoke_test:

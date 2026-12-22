@@ -23,7 +23,8 @@ Transcribe 2 Nano to `cohere-transcribe-2.0-nano/`
 from the Hugging Face repositories `handy-computer/cohere-transcribe-2.0-nano-gguf`
 and `handy-computer/cohere-transcribe-2.0-gguf`, licensed Apache-2.0, and run on
 the GPU through transcribe.cpp. Their revisions and SHA256 are recorded in
-`src/whistle_dictation/models.py` and checked before loading.
+`src/whistle_dictation/models.py` and checked before loading. The attribution is
+`COHERE-NOTICE.txt`.
 
 Setup also downloads the pinned Parakeet TDT 0.6B v3 ONNX INT8 files to
 `parakeet-tdt-0.6b-v3/` (about 0.67 GB). Settings → Models can add Parakeet TDT
@@ -32,3 +33,11 @@ Setup also downloads the pinned Parakeet TDT 0.6B v3 ONNX INT8 files to
 `src/whistle_dictation/models.py`. The Parakeet models are NVIDIA's,
 licensed CC BY 4.0; the attribution is `PARAKEET-NOTICE.txt`. Downloaded weights and
 native binaries are excluded from Git history.
+
+The portable build bundles three models from this folder: the Whistle files,
+`cohere-transcribe-2.0-nano/` and `parakeet-tdt-0.6b-v3/`. It no longer bundles
+`whisper-large-v3-turbo/`, so that the release ZIP stays under GitHub's 2 GiB
+limit for a release file. Every other model is downloaded in the app under
+Settings → Models. `scripts\Build.ps1 -LocalModels` also puts every other model
+folder found here into the build, for use on the development PC; release ZIPs
+leave those out.

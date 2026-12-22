@@ -36,8 +36,39 @@ If delivery is partial, inspect the destination before manually pasting the full
 
 Place this folder somewhere you can write to, such as a folder under your user account.
 Settings and metadata-only logs are created in **data/** beside the executable.
-Audio and transcripts are not saved. **models/** contains the verified local runtime
-and model; **licenses/** contains upstream license resources.
+Audio is never saved. Transcripts stay in memory unless you turn on **Save the
+history text** in Settings → Advanced. **models/** contains the verified local runtime
+and speech models; **licenses/** contains upstream license resources.
+
+| In this folder | Contents |
+| --- | --- |
+| **WhistleDictation.exe** | The app |
+| **_internal/** | Python, Qt and the speech engines the app runs on |
+| **models/** | The bundled speech models, and every model you download later |
+| **data/** | Created on first start: your settings, usage counts and logs |
+| **licenses/**, **THIRD_PARTY.md**, **LICENSE** | License texts and notices |
+| **docs/**, **README.md**, **settings.example.json** | Documentation and an example settings file |
+
+Three speech models are bundled: Whistle (17 MB), Cohere Transcribe 2 Nano (0.53 GB,
+runs on a graphics processor) and Parakeet TDT 0.6B v3 (0.67 GB, runs on the
+processor). On its first start the app uses Cohere Transcribe 2 Nano when this PC
+has a graphics processor with a Vulkan driver that fits it, otherwise Parakeet v3.
+If Nano cannot start, the app loads Parakeet v3 instead, says so and keeps it.
+
+Every other model, including Cohere Transcribe 2 (2.35 GB) and Whisper
+large-v3-turbo, is downloaded in the app under **Settings → Models**. A download
+needs an internet connection. When the graphics processor of this PC could run a
+better model than the one in use, the first-run guide says so in one line with a
+**Download…** button; the offer appears only in that guide. On the Models tab,
+**Use this model** selects a downloaded model and **Save** starts using it.
+
+**Settings → Advanced → Windows → Show Whistle Dictation in the Start menu** adds a
+Start menu entry for your user account that opens this copy of the app. Unticking
+it and saving removes the entry.
+
+If you move the app, move the entire folder: your settings and downloaded models
+move with it. A Start menu entry and **Start with Windows** still point at the old
+place, so in the moved copy both boxes are unticked: tick them again and save.
 
 The source project includes detailed architecture, acceptance checks, setup/build/test
 scripts, and measured validation. Start with **docs/USER_GUIDE.md**
@@ -47,8 +78,8 @@ and **docs/app-preview.png**.
 
 The initial build has automated and synthetic-speech validation. Your live microphone
 and intended application fields still need the short manual checks in the acceptance
-document. It uses the base Whistle model with vocabulary customization; no speech
-fine-tuning has been performed.
+document. The bundled models are used unchanged; no speech fine-tuning has been
+performed.
 
 Application source is MIT licensed; see **LICENSE** in the bundle. Dependencies
 and model weights retain their own terms; see **THIRD_PARTY.md** and **licenses/**.

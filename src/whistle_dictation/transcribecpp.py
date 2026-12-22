@@ -33,6 +33,7 @@ _RANK = {"gpu": 0, "igpu": 1}
 # Working space on top of the weights while a model runs (measured: Nano about 558 MB for
 # 528 MB of weights, Cohere Transcribe 2 about 2,380 MB for 2,352 MB).
 HEADROOM = 1.2
+WARM_SECONDS = 28  # audio.split_audio cuts a dictation into pieces of at most this length
 
 
 @contextlib.contextmanager
@@ -110,6 +111,13 @@ class GgufRecognizer:
             # The first run prepares the GPU programs (several seconds the very first time on a
             # computer); spend it here, during loading, so the user's first dictation is already fast.
             self.session.run(np.zeros(16000, dtype=np.float32), language="en")
+            try:
+                # A second run as long as the longest piece a dictation is cut into. Without it the
+                # first dictation after loading took about 1.5 s longer with the large model
+                # (measured on an Intel Arc 140V); with it, about half a second more loading.
+                self.session.run(np.zeros(WARM_SECONDS * 16000, dtype=np.float32), language=None)
+            except engine.OutOfMemory:
+                pass  # room for short dictations only; a long one says so when it comes
         except engine.OutOfMemory as exc:
             raise RuntimeError(f"{device.description} has too little free graphics memory for this model "
                                f"(about {need / 1e9:.1f} GB). Close other programs that use the graphics "

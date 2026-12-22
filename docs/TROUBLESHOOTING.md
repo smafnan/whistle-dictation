@@ -14,6 +14,7 @@ installation and normal use, see the [README](../README.md) and
 | Runtime is not ready or a checksum mismatch is reported | For a source install, rerun `Setup.ps1` while connected. For portable use, extract a fresh complete release archive. |
 | Permission error creating settings/logs | Move the complete app folder to a directory writable by your account. The app writes `data/` beside its executable or under the source project. |
 | Portable app fails after moving the EXE | Restore the whole release folder, including `_internal/` and `models/`. The executable is not a standalone single-file package. |
+| The Start menu entry points at an old folder | The entry stores the place of the copy that created it. Start the app from its new folder and open **Settings → Advanced → Windows**. **Show Whistle Dictation in the Start menu** is unticked there, because the entry is not this copy's: tick it and save. Do the same for **Start with Windows** if you use it. If you want no entry at all, tick the box and save, then untick it and save: that removes the old one. |
 | Another instance is already running | Use the existing tray icon, or quit that instance before launching again. Only one ordinary app instance is supported in the Windows session. |
 | Notification tray unavailable | Run in an interactive Windows desktop session. The tray app is not designed as a headless service. |
 | Engine enters an error state | Use **Retry engine**. If it fails again, inspect the status and run source diagnostics when available. |
@@ -22,7 +23,7 @@ The AMD64 build is the validated platform. The downloader includes ARM64 artifac
 but that execution path has not been validated by this project.
 
 If Windows warns about the unsigned portable build, review the release origin
-and published checksums. This project does not supply code signing in `v0.1.0`.
+and published checksums. This project does not supply code signing.
 
 ## Shortcut does not start listening
 
@@ -160,9 +161,12 @@ $env:PYTHONPATH = Join-Path $PWD 'src'
 .\.venv\Scripts\python.exe -m whistle_dictation --smoke-test
 ```
 
-The doctor verifies model/runtime hashes, loads the speech model the app uses (on
-a first start, the one it would pick, after trying GPU models in the speech
-worker), checks a synthetic silent clip, enumerates input devices, and prints a JSON report. It does not open the
+The doctor verifies model/runtime hashes and loads the speech model the app uses
+inside the speech worker, as the app does. On a first start that is the model the
+app would pick; when that is a GPU model that cannot start, the doctor moves down
+to the next installed model and lists the failure under `gpu_model_warnings`. It
+sends the model one second of faint noise and expects empty text, enumerates input
+devices, and prints a JSON report. It does not open the
 microphone or type text. The offscreen smoke check exercises GUI startup, a
 temporary native shortcut, the worker, and shutdown; it also does not record or
 insert text. The portable executable is a windowed build, so source commands are
@@ -194,7 +198,9 @@ the tray app's long-recording segmentation is not applied by this command.
 
 | Symptom | Action |
 | --- | --- |
-| A model says "not downloaded" | Settings → Models → Download, then wait for **Installed**. |
+| A model says "not downloaded" | Settings → Models → Download, then wait for **Installed**. **Use this model** selects it and **Save** starts using it. |
+| The first-run guide offers a download | The graphics processor of this PC could run a better model than the one in use, and that model is not downloaded. The button opens Settings on the Models tab and downloads it (this needs an internet connection); when it is there it is selected, and **Save** starts using it. You can leave the offer alone: it appears only in the first-run guide, and the model stays under Settings → Models. |
+| A GPU model says "Needs a graphics processor this PC does not have" | The Cohere models need a graphics processor with a Vulkan driver and room for the model (its size plus 20 %); the Intel-GPU Whisper model needs an Intel GPU. The app asks the graphics driver once per start and waits at most 20 seconds in total. Without an answer in that time the GPU models count as not available until the app is started again, so quit and restart the app to ask again. If the model is available then, download it if needed and choose it with **Use this model** and **Save**. Otherwise use a CPU model such as Parakeet TDT 0.6B v3 or Whisper large-v3-turbo. |
 | "checksum mismatch" | The file is damaged or changed: Remove the model and download it again. |
 | Re-transcribe is greyed out | The entry has no recording (saved from an earlier session) or another job is running. |
 | `--toggle` does nothing | Start the app first, or run `--toggle` once to start it; commands only reach your own user's copy. |

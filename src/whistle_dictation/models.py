@@ -11,6 +11,7 @@ import multiprocessing
 import multiprocessing.connection
 import os
 import shutil
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -259,6 +260,7 @@ _GPUS: dict[str, list[tuple[str, int]]] = {}
 # Time spent waiting for probes in this app run: all of them together get PROBE_SECONDS, so a
 # hanging driver cannot hold up the start once per engine.
 _probe_waited = 0.0
+_probe_lock = threading.Lock()  # the tray app asks from its window and from a warm-up thread
 
 
 def _report_gpus(engine: str, sender) -> None:
@@ -311,12 +313,34 @@ def _probe_gpus(engine: str, seconds: float | None = None) -> list[tuple[str, in
 def gpus(engine: str) -> list[tuple[str, int]]:
     """GPUs an engine ("gguf" or "openvino") can use here, best first; asked once per app run."""
     global _probe_waited
-    if engine not in _GPUS:
-        left = PROBE_SECONDS - _probe_waited
-        started = time.monotonic()
-        _GPUS[engine] = _probe_gpus(engine, left) if left > 0 else []
-        _probe_waited += time.monotonic() - started
-    return _GPUS[engine]
+    with _probe_lock:
+        if engine not in _GPUS:
+            left = PROBE_SECONDS - _probe_waited
+            started = time.monotonic()
+            _GPUS[engine] = _probe_gpus(engine, left) if left > 0 else []
+            _probe_waited += time.monotonic() - started
+        return _GPUS[engine]
+
+
+def warm_gpus() -> None:
+    """Ask both GPU questions now (from a background thread), so the first window that needs the
+    answers, such as Settings, opens without waiting for them."""
+    for engine in ("gguf", "openvino"):
+        gpus(engine)
+
+
+def gpus_known() -> bool:
+    """True once both GPU questions are answered in this run. Never asks: warm_gpus() does."""
+    return all(engine in _GPUS for engine in ("gguf", "openvino"))
+
+
+def known_usable(model_id: str) -> bool | None:
+    """usable(), or None while the GPU question it depends on is still open: for windows that
+    must not wait for a graphics driver."""
+    spec = get(model_id)
+    if spec.needs_gpu and spec.engine not in _GPUS:
+        return None
+    return usable(model_id)
 
 
 def cpu_models() -> str:
@@ -340,10 +364,36 @@ def usable(model_id: str) -> bool:
 PREFERENCE = ("cohere", "cohere_nano", "turbo_gpu", "turbo", "parakeet", "whisper_small", "parakeet_en", "whistle")
 
 
-def recommended(root: Path, exclude=()) -> str:
+def recommended(root: Path) -> str:
     """Best installed model for this computer: the most accurate GPU model that can run, then the
-    fastest one, else Turbo on the CPU. `exclude` skips models that already failed to start."""
-    for model_id in PREFERENCE:
-        if model_id not in exclude and installed(root, model_id) and usable(model_id):
-            return model_id
-    return "turbo"
+    fastest one, else Turbo on the CPU."""
+    return fallback(root) or "turbo"
+
+
+def best_here() -> str | None:
+    """The model that suits this computer best, installed or not. None while the GPU questions
+    are still open."""
+    if not gpus_known():
+        return None
+    return next((model_id for model_id in PREFERENCE if usable(model_id)), "turbo")
+
+
+def upgrade(root: Path, current: str) -> str | None:
+    """A GPU model that is not downloaded yet and would beat `current` on this computer: the one
+    to offer a new user. None when the model in use is already the best one this computer can run,
+    when the better one is already downloaded (it is then a choice in Settings, not a download),
+    or while the GPU questions are still open: this never waits for a graphics driver."""
+    best = best_here()
+    ranked = list(PREFERENCE)
+    if (best is None or not get(best).needs_gpu or current not in ranked
+            or ranked.index(best) >= ranked.index(current) or installed(root, best)):
+        return None
+    return best
+
+
+def fallback(root: Path, failed: str | None = None) -> str | None:
+    """The model to try when `failed`, which the app picked, cannot start: the best installed one
+    ranked below it, or None when nothing is left. Only ever downwards, so a later start cannot
+    climb back to a model that failed before. Without `failed`: the best one of all."""
+    below = PREFERENCE[PREFERENCE.index(failed) + 1:] if failed in PREFERENCE else PREFERENCE
+    return next((model_id for model_id in below if installed(root, model_id) and usable(model_id)), None)

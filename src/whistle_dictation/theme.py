@@ -109,8 +109,11 @@ QLabel#badge {{ background: {p.accent_soft}; color: {p.accent}; border-radius: 9
 QLabel#keycap {{ font-family: {FONT_DISPLAY}; font-size: 17px; font-weight: 600; padding: 6px 14px; }}
 QFrame#card {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 18px; }}
 QFrame#card QLabel, QFrame#card QCheckBox {{ background: transparent; }}
+QFrame#card QLabel#badge {{ background: {p.accent_soft}; }}
 QFrame#welcome {{ background: {p.surface}; border: 1px solid {p.accent}; border-radius: 18px; }}
 QFrame#welcome QLabel, QFrame#welcome QCheckBox {{ background: transparent; }}
+QFrame#offer {{ background: {p.accent_soft}; border: none; border-radius: 12px; }}
+QFrame#offer QLabel {{ background: transparent; color: {p.text}; }}
 QLabel#step {{ background: {p.accent_soft}; color: {p.accent}; border-radius: 11px; font-size: 12px;
  font-weight: 700; min-width: 22px; max-width: 22px; min-height: 22px; max-height: 22px; }}
 QFrame#sidebar {{ background: {p.sunken}; border: none; border-right: 1px solid {p.border}; }}
@@ -153,10 +156,16 @@ QListWidget {{ background: {p.surface}; border: 1px solid {p.border}; border-rad
 QListWidget::item {{ padding: 9px 11px; border-radius: 9px; }}
 QListWidget::item:hover {{ background: {p.raised}; }}
 QListWidget::item:selected {{ background: {p.accent_soft}; color: {p.text}; }}
-QTableWidget {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 14px;
- gridline-color: {p.border}; selection-background-color: {p.accent_soft}; selection-color: {p.text}; }}
+QTableWidget {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 14px; padding: 6px;
+ gridline-color: {p.border}; selection-background-color: {p.accent_soft}; selection-color: {p.text};
+ outline: none; }}
+QTableWidget::item {{ padding: 4px 10px; border: none; }}
+QTableWidget::item:hover {{ background: {p.raised}; }}
+QTableWidget::item:selected {{ background: {p.accent_soft}; color: {p.text}; }}
+QHeaderView {{ background: {p.surface}; border: none; }}
 QHeaderView::section {{ background: {p.surface}; color: {p.muted}; border: none;
- border-bottom: 1px solid {p.border}; padding: 8px; }}
+ border-bottom: 1px solid {p.border}; padding: 8px 10px; font-size: 12px; font-weight: 600; }}
+QTableCornerButton::section {{ background: {p.surface}; border: none; }}
 QSlider::groove:horizontal {{ height: 6px; background: {p.border}; border-radius: 3px; }}
 QSlider::sub-page:horizontal {{ background: {p.accent}; border-radius: 3px; }}
 QSlider::handle:horizontal {{ background: {p.accent}; width: 16px; margin: -5px 0; border-radius: 8px; }}

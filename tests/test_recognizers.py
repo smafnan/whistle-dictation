@@ -691,7 +691,29 @@ def test_gguf_model_loads_on_the_gpu_and_warms_up(tmp_path, monkeypatch):
     path = model_file(tmp_path, 1000)
     recognizer = transcribecpp.GgufRecognizer(path)
     assert built.models == [(path, gpu)] and recognizer.languages == {"en", "de", "fr"}
-    assert built.sessions[0].calls == [(16000, {"language": "en"})]  # the slow first run happens while loading
+    # The slow first run happens while loading, and so does one as long as the longest piece of a dictation.
+    assert built.sessions[0].calls == [(16000, {"language": "en"}), (28 * 16000, {"language": None})]
+    assert transcribecpp.WARM_SECONDS == 28  # the default longest piece in audio.split_audio
+
+
+def test_gguf_model_still_loads_when_only_the_long_warm_up_runs_out_of_memory(tmp_path, monkeypatch):
+    import sys
+
+    from whistle_dictation import transcribecpp
+
+    built = fake_engine([device("Small card", "gpu", 0)])
+    monkeypatch.setitem(sys.modules, "transcribe_cpp", built.module)
+    monkeypatch.setattr(vad, "speech_only", lambda samples: None)
+
+    def run(self, samples, **options):
+        self.calls.append((len(samples), options))
+        if len(samples) > 16000:
+            raise FakeOutOfMemory("out of memory (status 7)")
+        return SimpleNamespace(text="", language="")
+
+    monkeypatch.setattr(FakeGgufSession, "run", run)
+    recognizer = transcribecpp.GgufRecognizer(model_file(tmp_path, 1000))
+    assert [length for length, _options in recognizer.session.calls] == [16000, 28 * 16000]
     assert built.silenced and set(built.silenced) == {None}  # the native library's log lines are switched off
 
 
@@ -787,11 +809,83 @@ def test_most_accurate_then_fastest_gpu_model_is_recommended(tmp_path, monkeypat
     assert models.recommended(tmp_path) == "cohere_nano"
     present.add("cohere")
     assert models.recommended(tmp_path) == "cohere"
-    # A model that failed to start is skipped, then the next one, down to the CPU.
-    assert models.recommended(tmp_path, exclude={"cohere"}) == "cohere_nano"
-    assert models.recommended(tmp_path, exclude={"cohere", "cohere_nano", "turbo_gpu"}) == "turbo"
+    # After a model that failed to start comes the next one below it, down to the CPU, and never
+    # one above it: a model that failed at an earlier start is not tried again.
+    assert models.fallback(tmp_path, "cohere") == "cohere_nano"
+    assert models.fallback(tmp_path, "cohere_nano") == "turbo_gpu"
+    assert models.fallback(tmp_path, "turbo_gpu") == "turbo"
+    assert models.fallback(tmp_path, "turbo") == "parakeet"
+    assert models.fallback(tmp_path, "parakeet") is None  # nothing installed below it
     gpus_here(monkeypatch, openvino=[("Intel(R) Arc(TM) 140V GPU", 0)])
     assert models.recommended(tmp_path) == "turbo_gpu"
+    present.clear()
+    assert models.fallback(tmp_path) is None and models.recommended(tmp_path) == "turbo"
+
+
+def test_a_better_gpu_model_is_offered_only_when_this_computer_can_run_it_and_lacks_it(tmp_path, monkeypatch):
+    present = {"cohere_nano", "parakeet"}
+    monkeypatch.setattr(models, "installed", lambda root, model_id: model_id in present)
+    gpus_here(monkeypatch, gguf=[ARC], openvino=[("Intel(R) Arc(TM) 140V GPU", 0)])
+    assert models.best_here() == "cohere"
+    assert models.upgrade(tmp_path, "cohere_nano") == "cohere" == models.upgrade(tmp_path, "parakeet")
+    present.add("cohere")  # downloaded: a choice in Settings from now on, not a download to offer
+    assert models.upgrade(tmp_path, "cohere_nano") is None
+    assert models.upgrade(tmp_path, "cohere") is None
+    # A graphics processor too small for the large model: the small GPU model is the best one here.
+    present.discard("cohere")
+    gpus_here(monkeypatch, gguf=[("Small card", 2_000_000_000)])
+    assert models.best_here() == "cohere_nano" and not models.usable("cohere")
+    assert models.upgrade(tmp_path, "cohere_nano") is None
+    present.discard("cohere_nano")
+    assert models.upgrade(tmp_path, "parakeet") == "cohere_nano"
+    # No graphics processor at all: nothing to offer, and no CPU model is ever pushed.
+    gpus_here(monkeypatch)
+    assert models.best_here() == "turbo" and models.upgrade(tmp_path, "parakeet") is None
+
+
+def test_offers_and_tags_never_wait_for_a_graphics_driver(tmp_path, monkeypatch):
+    def refuse(engine, seconds):
+        raise AssertionError("a window asked the GPU question")
+
+    monkeypatch.setattr(models, "_probe_gpus", refuse)
+    assert not models.gpus_known()
+    assert models.best_here() is None and models.upgrade(tmp_path, "parakeet") is None
+    assert models.known_usable("cohere") is None and models.known_usable("turbo_gpu") is None
+    assert models.known_usable("parakeet") is True
+    gpus_here(monkeypatch, gguf=[ARC])
+    assert models.gpus_known() and models.known_usable("cohere") is True
+    assert models.known_usable("turbo_gpu") is False
+
+
+def test_warming_up_asks_each_engine_once_even_when_a_window_asks_meanwhile(monkeypatch):
+    import threading
+
+    asked, release = [], threading.Event()
+
+    def slow(engine, seconds):
+        asked.append(engine)
+        release.wait(5)
+        return [ARC] if engine == "gguf" else []
+
+    monkeypatch.setattr(models, "_probe_gpus", slow)
+    warm = threading.Thread(target=models.warm_gpus)
+    warm.start()
+    answers = []
+    window = threading.Thread(target=lambda: answers.append(models.gpus("gguf")))
+    window.start()
+    release.set()
+    warm.join(10)
+    window.join(10)
+    assert not warm.is_alive() and not window.is_alive()
+    assert sorted(asked) == ["gguf", "openvino"] and answers == [[ARC]] and models.gpus_known()
+
+
+def no_loading_here(monkeypatch):
+    """The doctor must load nothing in its own process: only the speech worker has deadlines."""
+    def refuse(root, model_id):
+        raise AssertionError("the doctor loaded a model in its own process")
+
+    monkeypatch.setattr(engine, "load_recognizer", refuse)
 
 
 def test_doctor_checks_the_model_the_first_start_will_use(tmp_path, monkeypatch, capsys):
@@ -805,37 +899,62 @@ def test_doctor_checks_the_model_the_first_start_will_use(tmp_path, monkeypatch,
     monkeypatch.setattr(main_module, "verify_runtime", lambda root: {"ok": True})
     monkeypatch.setattr(main_module, "configure_environment", lambda root: None)
     monkeypatch.setattr(audio, "input_devices", lambda: [])
-    tried, loaded = [], []
+    no_loading_here(monkeypatch)
+    tried, heard = [], {"turbo_gpu": ""}
 
-    def start_failure(root, model_id):  # in the speech worker, where a driver crash is survivable
+    def worker_check(root, model_id, settings=None):  # in the speech worker, where a driver crash is survivable
         tried.append(model_id)
-        return "Speech engine stopped unexpectedly. Use Retry engine." if model_id == "cohere_nano" else None
-
-    def load(root, model_id):
-        loaded.append(model_id)
         if model_id == "cohere_nano":
-            raise RuntimeError("Vulkan driver fault")
-        return SimpleNamespace(transcribe=lambda samples, **options: {"text": ""})
+            return {"error": "Speech engine stopped unexpectedly. Use Retry engine."}
+        return {"load_seconds": 1.25, "text": heard[model_id]}
 
-    monkeypatch.setattr(main_module, "start_failure", start_failure)
-    monkeypatch.setattr(engine, "load_recognizer", load)
+    monkeypatch.setattr(main_module, "worker_check", worker_check)
     assert main_module.doctor(tmp_path) == 0  # no settings file: the first-start choice is checked
     report = json.loads(capsys.readouterr().out)
-    assert tried == ["cohere_nano", "turbo_gpu"] and loaded == ["turbo_gpu"]
+    assert tried == ["cohere_nano", "turbo_gpu"]
     assert report["recognizer"] == models.get("turbo_gpu").label
+    assert report["load_seconds"] == 1.25 and report["silence_result"] == {"text": ""}
     assert report["gpu_model_warnings"] == [
         "Cohere Transcribe 2 Nano · GPU: Speech engine stopped unexpectedly. Use Retry engine."]
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / "settings.json").write_text(json.dumps({"recognizer": "cohere_nano"}), encoding="utf-8")
     assert main_module.doctor(tmp_path) == 1  # a model the user chose is never swapped silently
-    assert "Vulkan driver fault" in json.loads(capsys.readouterr().out)["error"]
-    assert tried == ["cohere_nano", "turbo_gpu"]  # and is not tried in the worker first
+    assert "stopped unexpectedly" in json.loads(capsys.readouterr().out)["error"]
+    assert tried[2:] == ["cohere_nano"]  # tried once, in the worker, and nothing else after it
     # A saved pick the app made that has not run yet is checked like a first start.
     (tmp_path / "data" / "settings.json").write_text(
         json.dumps({"recognizer": "cohere_nano", "automatic_model": True}), encoding="utf-8")
     assert main_module.doctor(tmp_path) == 0
     assert json.loads(capsys.readouterr().out)["recognizer"] == models.get("turbo_gpu").label
-    assert tried[2:] == ["cohere_nano", "turbo_gpu"]
+    assert tried[3:] == ["cohere_nano", "turbo_gpu"]
+    # A model that writes words for a second without speech fails the check.
+    heard["turbo_gpu"] = "Thank you."
+    assert main_module.doctor(tmp_path) == 1
+    assert json.loads(capsys.readouterr().out)["silence_result"] == {"text": "Thank you."}
+
+
+def test_doctor_stops_at_a_cpu_model_that_cannot_load(tmp_path, monkeypatch, capsys):
+    import json
+
+    from whistle_dictation import __main__ as main_module, audio
+
+    monkeypatch.setattr(models, "installed", lambda root, model_id: model_id in {"cohere_nano", "turbo"})
+    gpus_here(monkeypatch, gguf=[ARC])
+    monkeypatch.setattr(main_module, "verify_runtime", lambda root: {"ok": True})
+    monkeypatch.setattr(main_module, "configure_environment", lambda root: None)
+    monkeypatch.setattr(audio, "input_devices", lambda: [])
+    no_loading_here(monkeypatch)
+    tried = []
+
+    def worker_check(root, model_id, settings=None):
+        tried.append(model_id)
+        return {"error": f"{model_id} timed out"}
+
+    monkeypatch.setattr(main_module, "worker_check", worker_check)
+    assert main_module.doctor(tmp_path) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert tried == ["cohere_nano", "turbo"]  # the GPU model, then the CPU model: nothing is left after it
+    assert report["error"] == "turbo timed out" and len(report["gpu_model_warnings"]) == 1
 
 
 def test_doctor_report_survives_output_in_a_legacy_code_page(tmp_path, monkeypatch):
@@ -848,10 +967,10 @@ def test_doctor_report_survives_output_in_a_legacy_code_page(tmp_path, monkeypat
     monkeypatch.setattr(main_module, "verify_runtime", lambda root: {"ok": True})
     monkeypatch.setattr(main_module, "configure_environment", lambda root: None)
     monkeypatch.setattr(audio, "input_devices", lambda: [{"index": 0, "name": "Mikrofon 麦克风"}])
-    monkeypatch.setattr(main_module, "start_failure",
-                        lambda root, model_id: "Choose it under Settings → General → Speech model.")
-    monkeypatch.setattr(engine, "load_recognizer",
-                        lambda root, model_id: SimpleNamespace(transcribe=lambda samples, **options: {"text": ""}))
+    no_loading_here(monkeypatch)
+    monkeypatch.setattr(main_module, "worker_check", lambda root, model_id, settings=None: (
+        {"error": "Choose it under Settings → General → Speech model."} if model_id == "cohere_nano"
+        else {"load_seconds": 0.5, "text": ""}))
     output = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")  # as Setup's output when redirected
     monkeypatch.setattr(main_module.sys, "stdout", output)
     assert main_module.doctor(tmp_path) == 0
@@ -860,11 +979,63 @@ def test_doctor_report_survives_output_in_a_legacy_code_page(tmp_path, monkeypat
     assert report["gpu_model_warnings"][0].endswith("Settings → General → Speech model.")
 
 
+class ScriptedService:
+    """Stands in for the speech worker: says what the script says, one poll at a time."""
+
+    script: list = []
+    seen: list = []
+
+    def __init__(self, root):
+        self.recognizer = None
+        self.steps = list(self.script)
+
+    def start(self):
+        self.seen.append(("start", self.recognizer))
+
+    def poll(self):
+        return [self.steps.pop(0)] if self.steps else []
+
+    def submit(self, request_id, captured, settings):
+        self.seen.append(("submit", request_id, captured, settings))
+
+    def close(self):
+        self.seen.append(("close",))
+
+
+def test_doctor_worker_check_loads_and_listens_in_the_worker(tmp_path, monkeypatch):
+    from whistle_dictation import __main__ as main_module
+    from whistle_dictation.audio import is_silent, to_16khz
+    from whistle_dictation.config import Settings
+
+    monkeypatch.setattr(engine, "EngineService", ScriptedService)
+    monkeypatch.setattr(main_module.time, "sleep", lambda seconds: None)
+    ScriptedService.seen = seen = []
+    ScriptedService.script = [{"kind": "ready"}, {"kind": "progress", "request_id": "doctor", "current": 1, "total": 1},
+                              {"kind": "result", "request_id": "doctor", "text": "", "seconds": 0.1, "chunks": 1}]
+    chosen = Settings(language="de")
+    check = main_module.worker_check(tmp_path, "parakeet", chosen)
+    assert check["text"] == "" and check["load_seconds"] >= 0
+    assert [step[0] for step in seen] == ["start", "submit", "close"] and seen[0][1] == "parakeet"
+    _, request_id, captured, settings = seen[1]
+    assert settings is chosen
+    # One second that is quiet but not digital silence: it passes the app's own silence gate and
+    # reaches the model's voice filter, as the sound of a quiet room does.
+    assert captured.duration == 1.0 and not is_silent(to_16khz(captured))
+    assert float(abs(captured.samples).max()) < 0.1
+    # The worker's deadlines and crashes arrive as errors, and the worker is closed either way.
+    ScriptedService.seen = seen = []
+    ScriptedService.script = [{"kind": "ready"}, {"kind": "error", "request_id": "doctor",
+                                                  "message": "Speech engine timed out. Use Retry engine to restart it."}]
+    assert main_module.worker_check(tmp_path, "parakeet") == {
+        "error": "Speech engine timed out. Use Retry engine to restart it."}
+    assert seen[-1] == ("close",)
+
+
 def test_doctor_worker_check_reports_why_a_model_did_not_start(tmp_path, monkeypatch):
     from whistle_dictation import __main__ as main_module
 
     # A real speech worker: the model is not installed in this empty folder.
-    assert "not installed" in main_module.start_failure(tmp_path, "cohere_nano")
+    assert "not installed" in main_module.worker_check(tmp_path, "cohere_nano")["error"]
 
     def cannot_start(service):
         raise RuntimeError("spawn failed")
@@ -874,7 +1045,7 @@ def test_doctor_worker_check_reports_why_a_model_did_not_start(tmp_path, monkeyp
 
     monkeypatch.setattr(engine.EngineService, "start", cannot_start)
     monkeypatch.setattr(engine.EngineService, "close", cannot_close)
-    assert main_module.start_failure(tmp_path, "cohere_nano") == "spawn failed"  # a warning, not a crash
+    assert main_module.worker_check(tmp_path, "cohere_nano") == {"error": "spawn failed"}  # a warning, not a crash
 
 
 def test_intel_gpu_model_without_an_intel_gpu_names_the_cpu_models(tmp_path, monkeypatch):

@@ -4,15 +4,17 @@ This app uses the installed package versions in `requirements.lock.txt`.
 The project's own source is [MIT licensed](LICENSE). That license does not replace
 the licenses of the model, runtime, Qt, or other dependencies.
 The portable build retains separate native Qt and Whistle libraries and includes
-dependency license resources in `licenses/`. Upstream components retain their
-own copyrights and license terms.
+dependency license resources in `licenses/`. It bundles three speech models:
+Whistle, Cohere Transcribe 2 Nano and Parakeet TDT 0.6B v3. The other models in
+the table are not part of the build; the user downloads them in the app. Upstream
+components retain their own copyrights and license terms.
 
 | Component | Role | Upstream |
 | --- | --- | --- |
 | Whisper large-v3-turbo checkpoint | Local CPU speech recognition; revision `0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf` | https://huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo |
 | Whisper large-v3-turbo, OpenVINO INT8 export | Local Intel-GPU speech recognition; MIT; revision `b568445dd5dc8c695bde596f8acbb4694fd6ba64` | https://huggingface.co/OpenVINO/whisper-large-v3-turbo-int8-ov |
 | OpenVINO, OpenVINO GenAI, OpenVINO Tokenizers | Whisper execution on Intel GPUs (Apache-2.0). The `openvino-telemetry` dependency is installed but never imported | https://github.com/openvinotoolkit/openvino ; https://github.com/openvinotoolkit/openvino.genai ; https://github.com/openvinotoolkit/openvino_tokenizers |
-| Cohere Transcribe 2 and Cohere Transcribe 2 Nano, GGUF Q8_0 conversions | Local GPU speech recognition; Apache-2.0; revisions `c5ee570b152bafdede71a08da15a10526d889209` (Cohere Transcribe 2) and `e964315c3683c5c767418452ccce0819f455ac11` (Nano) | https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf ; https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf ; https://huggingface.co/CohereLabs/cohere-transcribe-2.0 ; https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano |
+| Cohere Transcribe 2 and Cohere Transcribe 2 Nano, GGUF Q8_0 conversions | Local GPU speech recognition; Apache-2.0; revisions `c5ee570b152bafdede71a08da15a10526d889209` (Cohere Transcribe 2) and `e964315c3683c5c767418452ccce0819f455ac11` (Nano); see `models/COHERE-NOTICE.txt` | https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf ; https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf ; https://huggingface.co/CohereLabs/cohere-transcribe-2.0 ; https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano |
 | transcribe.cpp / ggml | Runs the Cohere GGUF models on a GPU through Vulkan (MIT); Python packages `transcribe-cpp` and `transcribe-cpp-native`. The native package is built on ggml and includes miniz and Silero VAD code (all MIT); it carries their license files | https://github.com/handy-computer/transcribe.cpp |
 | Parakeet TDT 0.6B v3 and v2 (NVIDIA), ONNX INT8 exports | Local CPU speech recognition; CC BY 4.0; revisions in `models.py`; see `models/PARAKEET-NOTICE.txt` | https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3 ; https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx ; https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx |
 | Whisper small (OpenAI), CTranslate2 conversion | Optional download; MIT; revision `536b0662742c02347bc0e980a01041f333bce120` | https://huggingface.co/Systran/faster-whisper-small |
@@ -34,7 +36,10 @@ own copyrights and license terms.
 
 `scripts/collect_licenses.py` copies the interpreter license, installed dependency
 and PyInstaller license files, the Whistle Apache-2.0 text, the Whisper Turbo
-MIT text and the Parakeet CC BY 4.0 attribution notice into the distribution. The source package and
+MIT text and the Parakeet CC BY 4.0 attribution notice into the distribution. For
+the Cohere models it also copies the Apache-2.0 text
+(`licenses/Cohere-Transcribe-Apache-2.0.txt`) and their attribution notice
+(`licenses/Cohere-Transcribe-NOTICE.txt`, from `models/COHERE-NOTICE.txt`). The source package and
 model revisions are recorded in `models/manifest.json` and the architecture docs.
 
 ## Handy MIT notice

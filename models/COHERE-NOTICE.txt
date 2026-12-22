@@ -1,0 +1,21 @@
+Cohere Transcribe 2 and Cohere Transcribe 2 Nano — attribution notice
+
+Models: cohere-transcribe-2.0 and cohere-transcribe-2.0-nano
+Creator: Cohere (Cohere Labs)
+Sources: https://huggingface.co/CohereLabs/cohere-transcribe-2.0
+         https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
+License: Apache License, Version 2.0
+         https://www.apache.org/licenses/LICENSE-2.0
+         (the text is in Cohere-Transcribe-Apache-2.0.txt beside this notice in a
+         portable build)
+
+Files used by this app: the GGUF conversions with Q8_0 quantization published by
+handy-computer at https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf
+(revision c5ee570b152bafdede71a08da15a10526d889209) and
+https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf
+(revision e964315c3683c5c767418452ccce0819f455ac11), also under Apache-2.0.
+That conversion and quantization were made by its publisher; this project uses
+the files unchanged and verifies their SHA256 values before loading them.
+
+The portable build includes Cohere Transcribe 2 Nano. Cohere Transcribe 2 is
+downloaded on request from the app.

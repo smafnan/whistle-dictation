@@ -3,6 +3,129 @@
 Changes to Whistle Dictation are recorded here. Versions follow semantic versioning;
 the 0.x series is an early release while desktop compatibility is evaluated.
 
+## [0.6.0] — 2026-12-22
+
+The portable app, built and checked: it starts on the fast GPU model, offers the
+more accurate one, and every screen has had a polish pass.
+
+### Added
+
+- **A Start menu entry.** **Settings → Advanced → Windows → Show Whistle Dictation in
+  the Start menu** writes (or removes) a shortcut for the current user that points
+  at this copy of the app. After you move the folder the box is no longer ticked:
+  tick it again and save, and the entry points at the new place.
+- **An application icon.** The executable, its windows and the taskbar now show the
+  ring-and-dot mark of the tray icon (`assets/whistle.ico`, drawn by
+  `scripts/make_icon.py`), and the windows group under their own taskbar button.
+- **The first-run guide offers the better model.** When the graphics processor could
+  run a model that is ranked above the one in use and is not downloaded, the guide
+  says so in one line with a **Download…** button. It opens **Settings → Models**,
+  downloads the model and selects it; **Save** starts using it. The offer is shown in
+  the guide only.
+- **Choosing a model where you see it.** Every downloaded model in **Settings →
+  Models** has a **Use this model** button, the best one for this computer is marked
+  **Best for this PC**, and a GPU model this computer cannot run says so and offers
+  no download.
+- **History rows that say more.** Each dictation shows its time (its date, for an
+  earlier day), its words, the model, how many seconds were spoken and how long the
+  writing took; a small label marks hands-free, re-transcribed and not-inserted
+  entries. An empty history says what will appear there.
+
+### Changed
+
+- **The portable build bundles Cohere Transcribe 2 Nano and Parakeet v3** (and the
+  small Whistle model) in place of Whisper large-v3-turbo for the CPU. A fresh copy
+  starts on Nano on a computer with a suitable GPU and on Parakeet otherwise, where
+  0.5.0 would have started on the CPU model. On the development laptop (Intel Arc
+  140V) the text of an 8-second dictation comes after about 0.2 s with Nano and
+  about 5 s with that CPU model. The ZIP stays under GitHub's 2 GiB limit for a
+  release file; every other model is one click away in **Settings → Models**.
+- **Rebuilding keeps what a build has collected.** `scripts\Build.ps1` moves the
+  `data` folder and downloaded models of an existing build aside and puts them back,
+  and refuses to build while the app is running from the output folder.
+  `-LocalModels` links every model of the project into the build.
+- **The first dictation after loading is as fast as the later ones.** While loading,
+  a GPU model now also runs once on 28 seconds of silence, the longest piece a
+  dictation is cut into. With Cohere Transcribe 2 the text of the first dictation
+  came 1.9 s after an 8-second recording before and 0.3 s now; loading takes about
+  0.6 s longer. Nano was fast both ways.
+- **The doctor checks the model the way the app runs it.** `--doctor` loads the model
+  once, inside the speech worker with its deadlines, and gives it a second of faint
+  noise; it no longer loads the model in its own process as well.
+- **A first-start fallback only goes down the list and is saved at once.** When the
+  model the app picked cannot start, the next installed model below it is tried and
+  written to the settings immediately, so quitting during that load cannot bring the
+  failed model back at the next start.
+- **The Models tab and the first-run guide never wait for a graphics driver.** What
+  the GPU can run is asked once, in the background, when the app starts; they use
+  the answer when it is there. Only the very first start, which has to pick a model,
+  waits for it.
+- **Start with Windows and the Start menu entry are about this copy of the app.**
+  Their boxes are ticked only when the entry starts the copy you are looking at.
+  An entry left by a copy in another folder shows as unticked (before, **Start with
+  Windows** showed as on for any entry), and ticking it replaces that entry.
+- **Compare models** marks and selects the model with the fewest words wrong, aligns
+  its numbers and names a model that could not run in the line above the table.
+- Checkboxes draw a tick; **Save** and **Use selected model** are the main buttons.
+- Both lock files pin ten more packages that were installed without a pin
+  (annotated-doc, certifi, httpcore, httpx, markdown-it-py, mdurl, pyreadline3,
+  rich, shellingham, typer).
+- The portable build ships the Cohere Transcribe licence and notice files.
+
+### Fixed
+
+- **Model downloads work in a release ZIP.** Packaging leaves out key and certificate
+  files so that no secret can slip into a release, and that also removed the public
+  list of certificate authorities, without which no model can be downloaded. That
+  one file is now kept, and packaging stops when it is missing.
+- **`scripts\Build.ps1` works when its output is redirected to a file.** Windows
+  PowerShell 5.1 treated the progress lines of the build tool as errors and stopped
+  at the first one.
+
+### Checked on the development laptop (Intel Arc 140V GPU)
+
+- **638 automated tests and 19 subtests pass** from source, and Ruff is clean.
+- **End to end without a microphone, with the app run from source.** Recorded speech
+  was played into a virtual audio cable that the app recorded as its microphone,
+  with English and German both ticked. This is the **Test microphone** path, so nothing was typed. An 8-second
+  and a 24.5-second English clip and a 19-second German clip came back with 0 of
+  15, 0 of 64 and 0 of 32 words wrong, in the language spoken, with Cohere
+  Transcribe 2 and with Nano. The text was there 0.2 to 0.6 s after stopping with
+  Nano and 0.3 to 0.8 s with Cohere Transcribe 2. Three clips show that the path
+  works; they do not measure accuracy, for which see 0.5.0 below.
+- **A first start with only the portable models**, from source in a scratch folder:
+  the graphics driver had answered after 1.2 s, the app picked Nano and was ready,
+  and the guide offered Cohere Transcribe 2 with **Download 2.4 GB…**.
+- **The portable build.** `scripts\Build.ps1 -LocalModels` ran with every stream
+  redirected; a file in `data` and the models already in the build folder were
+  still there afterwards. With Cohere Transcribe 2 selected, `--doctor` and
+  `--smoke-test` passed; the speech worker was ready 5.7 s after start. Each of the
+  eight models was then selected in turn: the doctor loaded it in the speech worker
+  and named it in its report, and `--transcribe` wrote a recorded English sentence
+  with 0 of 15 words wrong.
+- **The release ZIP** is 1.16 GB. Unpacked into an empty folder, `--doctor` picked
+  and loaded Nano in 2.2 s, `--smoke-test` passed and saved that choice (worker
+  ready 1.9 s after start), `--download whisper_small` fetched and verified the
+  0.49 GB model, and `--transcribe` wrote a recorded English sentence with 15 of 15
+  words right in 0.11 s. Parakeet v3, on which a computer without a suitable GPU
+  starts, Whistle and the downloaded Whisper small loaded and wrote the same
+  sentence there too. The download left nothing outside the app folder.
+
+### Not yet checked by hand
+
+- Typing and pasting into real applications, a physical key press and a live
+  microphone. No check above types anywhere or opens a real microphone: run
+  **Quick check** once.
+- The built program started as a window: the checks above start it offscreen. That
+  leaves its tray icon, the taskbar icon and the Start menu entry to look at.
+- Recording in the built program. Its checks load every model and transcribe a
+  recorded file; the recording through the virtual cable was made with the app run
+  from source, and the doctor only lists the microphones.
+- The offer in the first-run guide with a real download through the Settings
+  window. The download command it starts was checked on its own.
+- A computer without a suitable graphics processor, which should start on Parakeet,
+  and graphics processors from AMD or NVIDIA: only an Intel Arc 140V was tested.
+
 ## [0.5.0] — Unreleased
 
 One key, two languages, hands-free dictation and a new, animated interface.

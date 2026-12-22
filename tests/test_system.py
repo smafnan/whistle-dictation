@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
 import uuid
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -57,14 +59,78 @@ class FakeRegistry:
 
 
 def test_autostart_adds_and_removes_one_current_user_run_value():
-    registry = FakeRegistry()
-    assert not system.autostart_enabled(registry)
-    system.set_autostart(True, '"C:\\App\\Run.cmd" -Hidden', registry)
-    assert system.autostart_enabled(registry)
+    registry, here = FakeRegistry(), Path("C:/App")
+    assert not system.autostart_enabled(here, registry)
+    system.set_autostart(True, system.autostart_command(here), registry)
+    assert system.autostart_enabled(here, registry)
     assert registry.values == {"WhistleDictation": '"C:\\App\\Run.cmd" -Hidden'}
     system.set_autostart(False, "", registry)
     system.set_autostart(False, "", registry)  # already off: no error
-    assert registry.values == {} and not system.autostart_enabled(registry)
+    assert registry.values == {} and not system.autostart_enabled(here, registry)
+
+
+def test_autostart_left_by_a_copy_in_another_folder_is_not_this_copys():
+    registry, old, new = FakeRegistry(), Path("C:/Old place"), Path("D:/New place")
+    system.set_autostart(True, system.autostart_command(old), registry)
+    assert system.autostart_enabled(old, registry) and not system.autostart_enabled(new, registry)
+    system.set_autostart(True, system.autostart_command(new), registry)  # ticking it again here replaces it
+    assert system.autostart_enabled(new, registry) and not system.autostart_enabled(old, registry)
+    assert system.autostart_enabled(Path("d:/new PLACE"), registry)  # Windows paths ignore case
+
+
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows shortcuts")
+
+
+@windows_only
+def test_a_shortcut_written_by_the_shell_starts_the_given_program(tmp_path):
+    program = tmp_path / "Wörter & Töne" / "WhistleDictation.exe"  # a folder name with spaces and umlauts
+    program.parent.mkdir()
+    program.write_bytes(b"MZ")
+    shortcut = tmp_path / "menu" / "Programs" / system.SHORTCUT_NAME
+    system.create_shortcut(shortcut, str(program), folder=str(program.parent), arguments="--hidden",
+                           icon=str(program), description="Dictate into any text field with one key")
+    assert shortcut.is_file() and shortcut.stat().st_size > 100
+    target, arguments = system.read_shortcut(shortcut)
+    assert Path(target) == program and arguments == "--hidden"
+
+
+@windows_only
+def test_start_menu_entry_points_at_this_copy_and_can_be_removed(tmp_path, monkeypatch):
+    shortcut = tmp_path / "Programs" / system.SHORTCUT_NAME
+    assert not system.start_menu_enabled(tmp_path, shortcut)
+    system.set_start_menu(True, tmp_path, shortcut)  # run from source: Run.cmd in the project folder
+    assert system.start_menu_enabled(tmp_path, shortcut)
+    assert system.read_shortcut(shortcut) == (str(tmp_path / "Run.cmd"), "")
+    monkeypatch.setattr(system.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(system.sys, "executable", str(tmp_path / "WhistleDictation.exe"))
+    system.set_start_menu(True, tmp_path, shortcut)  # the portable build: the exe itself, replacing the old entry
+    assert system.read_shortcut(shortcut) == (str(tmp_path / "WhistleDictation.exe"), "")
+    system.set_start_menu(False, tmp_path, shortcut)
+    system.set_start_menu(False, tmp_path, shortcut)  # already gone: no error
+    assert not system.start_menu_enabled(tmp_path, shortcut)
+
+
+@windows_only
+def test_a_start_menu_entry_for_another_folder_is_not_this_copys(tmp_path):
+    shortcut, old, new = tmp_path / "Programs" / system.SHORTCUT_NAME, tmp_path / "old", tmp_path / "Neu & groß"
+    system.set_start_menu(True, old, shortcut)
+    assert system.start_menu_enabled(old, shortcut) and not system.start_menu_enabled(new, shortcut)
+    system.set_start_menu(True, new, shortcut)  # the app was moved: ticking it again points it here
+    assert system.start_menu_enabled(new, shortcut) and not system.start_menu_enabled(old, shortcut)
+    shortcut.write_bytes(b"not a shortcut")  # unreadable: simply "no", and ticking writes a good one
+    assert not system.start_menu_enabled(new, shortcut)
+    system.set_start_menu(True, new, shortcut)
+    assert system.start_menu_enabled(new, shortcut)
+
+
+def test_start_menu_entry_lives_in_the_users_own_programs_folder(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    assert system.start_menu_shortcut() == (tmp_path / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+                                            / "Whistle Dictation.lnk")
+    monkeypatch.delenv("APPDATA")
+    with pytest.raises(OSError):
+        system.start_menu_shortcut()
+    assert system.start_menu_enabled(tmp_path) is False  # asked without a Start menu: simply "no"
 
 
 def test_autostart_command_points_at_exe_or_run_script(tmp_path, monkeypatch):

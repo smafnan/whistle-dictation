@@ -23,7 +23,10 @@ silence, and lists input devices. Listing a microphone does not prove capture
 works. `--smoke-test` creates the Qt controller, registers a hotkey, loads the
 worker, and exits cleanly when ready; it neither captures live audio nor invokes
 native insertion. Record the observed outcomes rather than inferring them from
-available commands.
+available commands. Since 0.6.0 the doctor loads the model once, inside the speech
+worker as the app does, and sends it one second of faint noise instead of digital
+silence; the expected result is still empty text. Its reported load time now
+includes starting the worker, so it cannot be compared with the load time below.
 
 The local Windows AMD64 doctor has succeeded: actual model load took 65 ms,
 one second of synthetic silence returned empty text, input devices enumerated,
@@ -83,6 +86,25 @@ A useful reproducible test command from the repository root is:
 
 Use a fresh `--basetemp` location for each retained acceptance run. Follow
 README instructions for dependency setup and the doctor/smoke launch scripts.
+
+## End-to-end check without a microphone — 22 December 2026
+
+A real end-to-end check was run on 22 December 2026 without a physical
+microphone, with the app run from source (not the built program). Recorded speech was played into a VB-Audio virtual cable. The app
+recorded the cable's output as its microphone, transcribed it in its speech worker
+and showed the text. This is the **Test microphone** path, so nothing was typed.
+English and German were both ticked.
+
+| Clip | Length | Words wrong with Cohere Transcribe 2 and with Nano |
+| --- | --- | --- |
+| English, synthetic voice | 8 s | 0 of 15 with both models |
+| English, audiobook | 24.5 s | 0 of 64 with both models |
+| German, audiobook | 19 s | 0 of 32 with both models |
+
+The text was there 0.2 to 0.8 s after stopping. Typing into another application
+was not checked: Windows did not let the test window take the foreground, so
+nothing was typed. Physical key presses, a live microphone, and typing and pasting
+into real applications still need the in-app **Quick check** by a person.
 
 ## Automated contract matrix
 
@@ -170,11 +192,18 @@ For each ordinary insertion trial, record:
 | English and German both ticked: dictate one sentence in each | Each is written in the language spoken; the pill shows both languages | Measured with Whisper on the Intel GPU on 80 recorded clips, language right in all 80; live microphone pending |
 | Cohere Transcribe 2 Nano or Cohere Transcribe 2, English and German ticked: dictate 3 s, 8 s and longer | Each is written in the language spoken | Measured on 20 English and 20 German recorded clips, from audio handed to the speech worker to text back, typing not included; median for 3 s, 8 s and whole 7- to 15-second clips: Nano 0.08, 0.14 and 0.19 s, Cohere Transcribe 2 0.19, 0.31 and 0.42 s; language right 40 of 40 at each length; live microphone pending |
 | Cohere Transcribe 2 Nano or Cohere Transcribe 2, English and German ticked: dictate about 1.5 s | Each is written in the language spoken | Not always on recorded clips cut to 1.5 s (measured outside the speech worker, language decided from the text): English right 38 of 40 with both models, German 30 of 40 (Nano) and 34 of 40 (Cohere Transcribe 2), against 40 and 35 of 40 for Whisper on the Intel GPU; live microphone pending |
-| First start with no settings file on a computer with a GPU that has a Vulkan driver | The first installed model the GPU can run is chosen, in the order Cohere Transcribe 2, Cohere Transcribe 2 Nano, Whisper on the Intel GPU; the first dictation does not wait for GPU preparation | Order tested with fakes; speech worker ready after 2.0 s (Nano) and 6.2 s (Cohere Transcribe 2) on the development laptop; pending desktop check |
+| First start with no settings file on a computer with a GPU that has a Vulkan driver | The first installed model the GPU can run is chosen, in the order Cohere Transcribe 2, Cohere Transcribe 2 Nano, Whisper on the Intel GPU; the first dictation does not wait for GPU preparation | Order tested with fakes; speech worker ready after 2.0 s (Nano) and 6.2 s (Cohere Transcribe 2) on the development laptop, measured with 0.5.0 (since 0.6.0 loading Cohere Transcribe 2 takes about 0.6 s longer, because of the warm-up run in the next row); pending desktop check |
+| First dictation right after a Cohere model has loaded | The text comes as fast as for later dictations | Measured on the development laptop (Intel Arc 140V) with an 8-second recording: Cohere Transcribe 2 took 1.9 s before 0.6.0 and 0.3 s with the 28-second warm-up run made while loading; Nano 0.2 s both ways |
+| First-run guide on a PC whose GPU could run a better model that is not downloaded | The guide shows one line that names the model, with a **Download…** button; the button opens Settings on the Models tab and downloads it; when it is there it is selected and **Save** starts using it; after **Done** the offer is never shown again | Tested with fakes; pending desktop check with a real download |
+| **Settings → Models** on a PC with and without a suitable GPU | Every downloaded model the PC can run, except the selected one, has **Use this model**, used after **Save**; one card is marked **Best for this PC**; a GPU model the PC cannot run says so and offers no download | Tested with fakes; pending desktop check |
+| Tick **Show Whistle Dictation in the Start menu**, save, open the Start menu | An entry *Whistle Dictation* with the app's icon starts this copy of the app; unticking and saving removes it; **Start with Windows** is not changed by it; in a copy of the app in another folder the box is unticked, and ticking it there points the entry at that copy | Shortcut written, read back and pointed at a second folder in a temporary folder; settings path tested with a fake; pending desktop check |
+| Fresh portable copy, first start | Starts on Cohere Transcribe 2 Nano on a PC with a GPU that has a Vulkan driver and fits it, otherwise on Parakeet TDT 0.6B v3 | The 0.6.0 release ZIP unpacked into an empty folder on the development laptop (Intel Arc 140V): `--doctor` picked and loaded Nano in 2.2 s; `--smoke-test` passed, with the speech worker ready 1.9 s after start, and saved Nano as the choice; a recorded English sentence came back with 15 of 15 words right. The windowed first start and a PC without a suitable GPU are pending |
+| Every speech model in the built program | Each model loads in the speech worker and writes a recorded sentence | Passed on 22 December 2026 with the 0.6.0 build on the development laptop: with each of the eight models selected in turn, `--doctor` loaded it and named it in its report, and `--transcribe` wrote a recorded English sentence with 0 of 15 words wrong. Parakeet v3, Whistle and Whisper small were also run in the copy unpacked from the release ZIP. Recording with the built program is pending live microphone |
+| Download a model in a copy unpacked from the release ZIP | The model downloads, passes its checksums and can be chosen | `--download whisper_small` in the unpacked 0.6.0 ZIP fetched and verified the 0.49 GB model; the **Download** button in Settings, which starts the same command, is pending desktop check |
 | Silence, hiss, a click or a beep with a Cohere model | Nothing is written | Silence never decoded (tested with a fake voice filter); without the filter both models wrote a stock phrase for pure digital silence when a language was given, and nothing for hiss, a click or a beep; live microphone pending |
 | Setup on a fresh laptop with an Intel Arc GPU | Nano and the Intel GPU Whisper model download and pass their checksums; the app starts with Nano | Pending (the files were fetched with the same pinned addresses and checksums, then placed in `models/`) |
 | Cohere models on an AMD or NVIDIA GPU, or on a GPU with little memory | The model loads and dictates, or loading fails with a clear message and a CPU model can be chosen | Pending; only an Intel Arc 140V tested |
-| Portable build with a Cohere model selected | `--doctor` and `--smoke-test` pass in the built folder | Pending |
+| Portable build with a Cohere model selected | `--doctor` and `--smoke-test` pass in the built folder | Passed with the 0.6.0 build on the development laptop, with Cohere Transcribe 2 selected and with Nano: the doctor loaded Cohere Transcribe 2 in the speech worker in 7.6 s (while the ZIP was being packed) and Nano in 2.2 s; in the start test the worker was ready 5.7 s and 1.9 s after start |
 | Write-again shortcut (default `Alt+Shift+Z`) in a second textbox | The last dictation is written again | Pending desktop check |
 | Overlay position *At the text cursor* in Notepad, a browser and Word | Pill sits near the caret, or at the bottom where the application reports no caret | Pending desktop check |
 | Dictate into a Microsoft Store application (for example the new Notepad or Teams) | Text is written into the focused field | Fake window tree tested; pending desktop check |
@@ -192,7 +221,7 @@ For each ordinary insertion trial, record:
 | Window on a second screen with other scaling (100 %, 150 %, 200 %) | Grains keep the same size and brightness; the title bar is dark in the dark theme | Rendered at 100 % and 125 %; pending desktop check |
 | Sound cues enabled with laptop speakers | Start tone is not transcribed; text matches speech | Pending live microphone |
 | Quit while idle, recording, processing | Microphone/hotkey/worker released; no later insertion | Pending desktop check |
-| Microphone preview | Result stays in app; no external insertion | Pending live microphone |
+| Microphone preview | Result stays in app; no external insertion | Checked on 22 December 2026 with recorded speech played through a virtual audio cable (see above); live microphone pending |
 | Microphone permission denied / missing device | Clear recoverable error; no text inserted | Pending live device |
 | Disconnect / reconnect microphone | Failure or overflow surfaced; new recording can recover after reselection | Pending live device |
 | 30-, 60-, and 300-second speech | Segments stay within model limit; all words checked near boundaries | Pending real speech |

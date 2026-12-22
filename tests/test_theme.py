@@ -44,6 +44,96 @@ def test_every_text_colour_is_readable_on_its_backgrounds(palette):
     assert weak == []
 
 
+@pytest.mark.parametrize("palette", [theme.DARK, theme.LIGHT], ids=["dark", "light"])
+def test_history_rows_and_the_offer_are_readable(palette):
+    from whistle_dictation.widgets import blend
+
+    def label(tone: str) -> str:  # the small label of a history row: its tone at 14 % on the surface
+        return blend(palette.surface, tone, 0.14).name()
+
+    pairs = [(palette.muted, palette.raised), (palette.muted, palette.accent_soft),
+             (palette.accent, palette.surface), (palette.text, palette.accent_soft),
+             (palette.warning, label(palette.warning)), (palette.accent, label(palette.accent))]
+    weak = [(a, b, round(contrast(a, b), 2)) for a, b in pairs if contrast(a, b) < 4.5]
+    assert weak == []
+
+
+def test_a_tick_is_a_checkbox_that_draws_itself(application):
+    from whistle_dictation.widgets import Tick
+
+    box = Tick("German")
+    try:
+        assert not box.isChecked() and box.sizeHint().width() > 60
+        box.click()
+        assert box.isChecked() and box._motion.target("on") == 1.0
+        box.setChecked(False)
+        assert box._motion.target("on") == 0.0
+        box.resize(box.sizeHint())
+        assert not box.grab().isNull()  # paints checked, unchecked and disabled without a style sheet's image
+        box.setEnabled(False)
+        assert not box.grab().isNull()
+        # The words tick the box as well as the box does.
+        assert box.hitButton(box.rect().center()) and box.hitButton(box.rect().bottomRight())
+    finally:
+        box.deleteLater()
+
+
+def test_history_rows_show_time_words_model_and_what_went_differently(application):
+    import time
+
+    from whistle_dictation.history import HistoryEntry
+    from whistle_dictation.widgets import HistoryRows
+
+    window = ui.MainWindow()
+    try:
+        window.apply_settings(Settings(hotkey="F9"))
+        assert "Hold F9 and speak" in window.history_list.empty_text
+        window.apply_settings(Settings(hotkey="F9", shortcut_mode="toggle"))
+        assert "Press F9 and speak" in window.history_list.empty_text
+        now = time.time()
+        window.show_history([
+            HistoryEntry("Send the  report\ntoday.", "", "parakeet", 0.6, 3.4, created=now),
+            HistoryEntry("", "", "turbo", 0.0, 0.0, note="not inserted", created=now - 3 * 86400),
+        ])
+        first = window.history_list.item(0).data(HistoryRows.DETAILS)
+        assert first["text"] == "Send the report today." and first["spoken"] and not first["alert"]
+        assert first["when"] == time.strftime("%H:%M", time.localtime(now))
+        assert first["meta"] == "Parakeet TDT 0.6B v3   3 s spoken, written in 0.6 s"
+        second = window.history_list.item(1).data(HistoryRows.DETAILS)
+        assert second["text"] == "No speech was heard" and not second["spoken"]
+        assert second["note"] == "not inserted" and second["alert"]
+        assert second["meta"] == "Whisper large-v3-turbo" and ":" not in second["when"]  # an earlier day: its date
+        window.resize(900, 640)
+        window.nav_history.click()
+        assert not window.grab().isNull()  # the rows and, later, the empty list paint
+        window.show_history([])
+        assert window.history_list.count() == 0 and not window.history_list.grab().isNull()
+    finally:
+        window.quitting = True
+        window.close()
+        window.deleteLater()
+
+
+def test_the_offer_takes_the_place_of_the_quick_check_button(application):
+    window = ui.MainWindow()
+    try:
+        window.apply_settings(Settings())
+        window.set_onboarding(True)
+        assert window.offer.isHidden() and not window.welcome_check.isHidden()
+        window.show_offer("cohere")
+        assert not window.offer.isHidden() and window.welcome_check.isHidden()
+        assert window.offer_text.text() == "Cohere Transcribe 2 is the most accurate model this PC can run."
+        assert "German errors" in window.offer.toolTip() and window.offer_button.text() == "Download 2.4 GB…"
+        window.show_offer("cohere_nano")
+        assert "fastest" in window.offer_text.text() and window.offer_button.text() == "Download 0.5 GB…"
+        window.show_offer(None)
+        assert window.offer.isHidden() and not window.welcome_check.isHidden()
+    finally:
+        window.quitting = True
+        window.close()
+        window.deleteLater()
+
+
 def test_overlay_text_is_readable_on_the_pill():
     for colour in (theme.DARK.text, theme.DARK.accent, theme.DARK.warning, theme.DARK.success, theme.DARK.danger,
                    theme.ICE):

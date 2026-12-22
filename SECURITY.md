@@ -50,7 +50,14 @@ this independently maintained project.
 - Command-line control uses a local named pipe restricted to the current Windows
   user and accepts four fixed words (`toggle`, `toggle-ai`, `cancel`, `show`).
 - *Start with Windows* (off by default) writes one value under the current user's
-  `Run` key. The optional paste methods mark dictations to be excluded from Windows
+  `Run` key. *Show Whistle Dictation in the Start menu* (off by default) writes one
+  shortcut file, `Whistle Dictation.lnk`, in the current user's Start menu
+  `Programs` folder. Both point at this copy of the app and are removed when the
+  option is turned off. They are the only two things the app's own code stores
+  outside its own folder. A model download keeps its files and its bookkeeping in
+  the model's folder under `models/`; one download was watched for this, and it
+  wrote nothing to the shared Hugging Face cache of the user account.
+- The optional paste methods mark dictations to be excluded from Windows
   clipboard history and cloud sync, and restore the previous clipboard. The
   copy-only method and **Copy transcript** leave the text on the clipboard on
   purpose.

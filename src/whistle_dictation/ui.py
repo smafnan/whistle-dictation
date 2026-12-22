@@ -10,10 +10,10 @@ from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QProcess, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGridLayout,
-    QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
+    QHBoxLayout, QLabel, QLineEdit, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
     QHeaderView, QScrollArea, QSlider, QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget,
     QVBoxLayout, QWidget,
 )
@@ -26,7 +26,8 @@ from . import motion
 from .plate import Plate
 from .theme import DARK, ICE, PILL, stylesheet
 from . import theme as _theme
-from .widgets import (Choice, Curtain, GlowButton, KeyCap, NavButton, NavRail, Number, OneLine, StatNumber, blend,
+from .widgets import (Choice, Curtain, GlowButton, HistoryList, HistoryRows, KeyCap, NavButton, NavRail, Number,
+                      OneLine, StatNumber, Tick, blend,
                       faded, tint_title_bar)
 
 VK_ESCAPE = 0x1B
@@ -34,12 +35,13 @@ VK_ESCAPE = 0x1B
 STYLE = stylesheet(DARK)  # default sheet; the controller applies the theme chosen in Settings
 
 
-def tray_icon(color: str = DARK.accent) -> QIcon:
-    """A ring of sand around a still centre, on the night plate."""
-    pixmap = QPixmap(64, 64)
+def icon_pixmap(size: int = 64, color: str = DARK.accent) -> QPixmap:
+    """A ring of sand around a still centre, on the night plate, at `size` pixels."""
+    pixmap = QPixmap(size, size)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.scale(size / 64, size / 64)
     painter.setBrush(QColor(PILL))
     painter.setPen(Qt.PenStyle.NoPen)
     painter.drawRoundedRect(2, 2, 60, 60, 18, 18)
@@ -50,7 +52,15 @@ def tray_icon(color: str = DARK.accent) -> QIcon:
     painter.setBrush(QColor(color))
     painter.drawEllipse(QPointF(32, 32), 5.5, 5.5)
     painter.end()
-    return QIcon(pixmap)
+    return pixmap
+
+
+def tray_icon(color: str = DARK.accent) -> QIcon:
+    """The app's icon, drawn at the sizes the tray, the title bar and the taskbar ask for."""
+    icon = QIcon()
+    for size in (16, 24, 32, 48, 64):
+        icon.addPixmap(icon_pixmap(size, color))
+    return icon
 
 
 class LevelMeter(QWidget):
@@ -420,6 +430,10 @@ class MainWindow(QMainWindow):
     languages_chosen = Signal(list)  # language codes ticked in the first-run guide
 
     LAST_EMPTY = "Your latest dictation appears here."
+    # What the first-run guide says about a model this computer's GPU could run, after its name.
+    OFFERS = {"cohere": "is the most accurate model this PC can run",
+              "cohere_nano": "is the fastest model this PC can run",
+              "turbo_gpu": "runs many times faster on the graphics processor of this PC"}
     LAST_LIMIT = 240  # characters shown on the home card; History keeps the full text
 
     def __init__(self):
@@ -634,7 +648,7 @@ class MainWindow(QMainWindow):
         grid.setHorizontalSpacing(16)
         self.welcome_languages: dict[str, QCheckBox] = {}
         for index, (code, name) in enumerate(LANGUAGE_NAMES.items()):
-            box = QCheckBox(name)
+            box = Tick(name)
             box.clicked.connect(self._welcome_languages_clicked)
             self.welcome_languages[code] = box
             grid.addWidget(box, index // 4, index % 4)
@@ -645,13 +659,30 @@ class MainWindow(QMainWindow):
         self.practice.setPlaceholderText("Your words appear here. It works the same in any other application.")
         self.practice.setMinimumHeight(84)
         layout.addWidget(self.practice, 1)
+        # Shown only when this computer could run a better model than the one in use (show_offer).
+        # It then takes the place of the quick-check button, which the rail has as well, so the
+        # guide still fits the window without scrolling.
+        self.offer = QFrame()
+        self.offer.setObjectName("offer")
+        offer_row = QHBoxLayout(self.offer)
+        offer_row.setContentsMargins(14, 4, 4, 4)
+        offer_row.setSpacing(12)
+        self.offer_text = QLabel()
+        self.offer_text.setWordWrap(True)
+        self.offer_button = GlowButton("Download…")
+        offer_row.addWidget(self.offer_text, 1)
+        offer_row.addWidget(self.offer_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.offered_model: str | None = None
+        self.offer.setVisible(False)
         buttons = QHBoxLayout()
+        buttons.setSpacing(10)
         self.welcome_check = GlowButton("Run a quick check…")
         self.welcome_done = GlowButton("Done")
         self.welcome_done.setObjectName("primary")
         buttons.addWidget(self.welcome_check)
+        buttons.addWidget(self.offer, 1)
         buttons.addStretch()
-        buttons.addWidget(self.welcome_done)
+        buttons.addWidget(self.welcome_done, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(buttons)
         self.welcome_check.clicked.connect(lambda: self.check_button.click())
         self.welcome_change.clicked.connect(lambda: self.settings_button.click())
@@ -664,12 +695,29 @@ class MainWindow(QMainWindow):
             return
         self.languages_chosen.emit(chosen)
 
+    def show_offer(self, model_id: str | None) -> None:
+        """Offer the better model this computer could run, in the first-run guide; None takes it away."""
+        self.offered_model = model_id
+        if model_id:
+            spec = models.get(model_id)
+            name = spec.label.split(" · ")[0]
+            self.offer_text.setText(f"{name} {self.OFFERS.get(model_id, 'runs on the graphics processor of this PC')}.")
+            self.offer.setToolTip(f"{spec.summary} {spec.languages}.")
+            self.offer_button.setText(f"Download {spec.size_mb / 1000:.1f} GB…")
+        self.offer.setVisible(bool(model_id))
+        self._fit_guide()
+
+    def _fit_guide(self) -> None:
+        """The guide fits the default window without scrolling, with the offer as well."""
+        self.welcome_check.setVisible(self.offered_model is None)
+        self.plate.setMaximumHeight(150 if self._onboarding else self.PLATE_HEIGHT)
+
     def set_onboarding(self, active: bool) -> None:
         """Show the first-run guide in place of the statistics, or put the statistics back."""
         self._onboarding = bool(active)
         self.welcome.setVisible(self._onboarding)
         self.usual.setVisible(not self._onboarding)
-        self.plate.setMaximumHeight(150 if self._onboarding else self.PLATE_HEIGHT)  # the guide needs the room
+        self._fit_guide()  # the guide needs the room the plate has on other days
 
     @property
     def onboarding(self) -> bool:
@@ -685,9 +733,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(title)
         layout.addWidget(_note("Recent dictations stay in memory until you quit, unless you choose to save "
                                "their text in Settings. Select one to copy it or run it through another model."))
-        self.history_list = QListWidget()
-        self.history_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.history_list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.history_list = HistoryList()
         layout.addWidget(self.history_list, 1)
         self.transcript = QPlainTextEdit()
         self.transcript.setReadOnly(True)
@@ -733,6 +779,10 @@ class MainWindow(QMainWindow):
 
         self.keycap.setText(pretty_key(settings.hotkey))
         self.welcome_key.setText(pretty_key(settings.hotkey))
+        self.history_list.empty_text = (
+            f"Nothing dictated yet.\n{'Press' if settings.shortcut_mode == 'toggle' else 'Hold'} "
+            f"{pretty_key(settings.hotkey)} and speak: what you say is listed here, newest first.")
+        self.history_list.viewport().update()
         chosen = settings.spoken_languages if settings.language is None else [settings.language]
         for code, box in self.welcome_languages.items():
             box.setChecked(code in chosen)
@@ -771,15 +821,25 @@ class MainWindow(QMainWindow):
         """Fill the list newest first; selection drives the transcript pane."""
         self.history_list.blockSignals(True)
         self.history_list.clear()
+        today = time.strftime("%Y-%m-%d")
         for entry in entries:
-            stamp = time.strftime("%H:%M", time.localtime(entry.created))
+            created = time.localtime(entry.created)
+            stamp = time.strftime("%H:%M", created)
+            # A dictation kept from an earlier day shows its date; the tooltip has both.
+            when = stamp if time.strftime("%Y-%m-%d", created) == today else time.strftime("%d %b", created).lstrip("0")
             label = models.CATALOG[entry.model].label if entry.model in models.CATALOG else entry.model
             preview = " ".join(entry.text.split())
-            preview = preview if len(preview) <= 110 else preview[:107] + "…"
+            meta = label
+            if entry.audio_seconds > 0:
+                meta += f"   {entry.audio_seconds:.0f} s spoken, written in {entry.processing_seconds:.1f} s"
             note = f"{entry.note}  ·  " if entry.note else ""
-            item = QListWidgetItem(f"{stamp}   {note}{preview or '(no speech)'}")
-            item.setToolTip(label)
+            shown = preview if len(preview) <= 110 else preview[:107] + "…"
+            item = QListWidgetItem(f"{stamp}   {note}{shown or '(no speech)'}")  # what a screen reader reads
+            item.setToolTip(f"{time.strftime('%d %b %Y, %H:%M', created).lstrip('0')}   {label}")
             item.setData(Qt.ItemDataRole.UserRole, entry.id)
+            item.setData(HistoryRows.DETAILS, {
+                "when": when, "text": preview or "No speech was heard", "spoken": bool(preview), "meta": meta,
+                "note": entry.note, "alert": entry.note == "not inserted"})
             self.history_list.addItem(item)
             if entry.id == selected_id:
                 self.history_list.setCurrentItem(item)
@@ -870,7 +930,7 @@ class VoiceCheckDialog(_Dialog):
         self.rows: list[dict] = []
         self.chosen_model: str | None = None
         self.setWindowTitle("Check which model understands you best")
-        self.resize(720, 560)
+        self.resize(780, 600)
         layout = QVBoxLayout(self)
         layout.addWidget(_note("Read each sentence aloud in your normal voice, with the microphone you "
                                "dictate with. The recordings stay in memory and are deleted when this "
@@ -903,12 +963,22 @@ class VoiceCheckDialog(_Dialog):
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for column in range(1, 5):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.table.horizontalHeaderItem(0).setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        header.setHighlightSections(False)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setShowGrid(False)
+        self.table.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # the row is the selection; no cell outline
+        self.table.verticalHeader().setDefaultSectionSize(42)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         layout.addWidget(self.table, 1)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        self.use_button = buttons.addButton("Use selected model", QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons = QDialogButtonBox()
+        buttons.addButton(GlowButton("Close"), QDialogButtonBox.ButtonRole.RejectRole)
+        self.use_button = GlowButton("Use selected model")
+        self.use_button.setObjectName("primary")
+        buttons.addButton(self.use_button, QDialogButtonBox.ButtonRole.AcceptRole)
         self.use_button.setEnabled(False)
         buttons.rejected.connect(self.reject)
         self.use_button.clicked.connect(self._use_selected)
@@ -1001,8 +1071,9 @@ class VoiceCheckDialog(_Dialog):
                               "load": job.load_seconds or 0.0})
         self._fill_table()
         if not self.runner.busy:
-            self.status.setText("Done. Fewer words wrong is better; synthetic or single-speaker "
-                                "results can differ from day to day, so recheck after changes.")
+            failed = "".join(f" {row['label']} could not run: {row['error']}" for row in self.rows if "error" in row)
+            self.status.setText("Done. Fewer words wrong is better; results differ a little from day to day, "
+                                "so check again after you change the microphone or the room." + failed)
         self._show_prompt()
 
     def _fill_table(self) -> None:
@@ -1010,14 +1081,29 @@ class VoiceCheckDialog(_Dialog):
         self.table.setRowCount(len(ordered))
         for index, row in enumerate(ordered):
             if "error" in row:
-                values = [row["label"], "failed", "", row["error"], ""]
+                values = [row["label"], "failed", "", "", ""]
             else:
                 values = [row["label"], f"{row['errors']} of {row['words']}", f"{row['rate']:.1%}",
                           f"{row['seconds']:.2f}", f"{row['load']:.1f}"]
+            best = index == 0 and "error" not in row and not self.runner.busy
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setData(Qt.ItemDataRole.UserRole, row["model"])
+                item.setTextAlignment((Qt.AlignmentFlag.AlignRight if column else Qt.AlignmentFlag.AlignLeft)
+                                      | Qt.AlignmentFlag.AlignVCenter)
+                if "error" in row:
+                    item.setForeground(QColor(_theme.active().danger if column == 1 else _theme.active().muted))
+                    item.setToolTip(row["error"])
+                elif best:  # the one that made the fewest mistakes, once every model has answered
+                    font = item.font()
+                    font.setWeight(QFont.Weight.DemiBold)
+                    item.setFont(font)
+                    if column == 0:
+                        item.setForeground(QColor(_theme.active().accent))
+                        item.setToolTip("Fewest words wrong in this comparison.")
                 self.table.setItem(index, column, item)
+        if ordered and not self.runner.busy and not self.table.selectedItems() and "error" not in ordered[0]:
+            self.table.selectRow(0)  # the best one is ready to be used; any other row can be picked
 
     def _use_selected(self) -> None:
         items = self.table.selectedItems()
@@ -1054,12 +1140,17 @@ def download_command(root: Path, model_id: str) -> tuple[str, list[str]]:
 
 
 class ModelsPanel(QWidget):
-    """Catalog with install status, download progress and removal of unused models."""
+    """Catalog with install status, download progress, removal of unused models and a way to
+    choose one. `selected` is the model running now; `chosen` is the one Settings will save."""
+
+    use_requested = Signal(str)  # "Use this model" on a card
+    changed = Signal(str)        # a download finished or a model was removed
 
     def __init__(self, root: Path, selected: str, parent=None):
         super().__init__(parent)
         self.root = root
         self.selected = selected
+        self.chosen = selected
         self.process: QProcess | None = None
         self.downloading: str | None = None
         self.rows: dict[str, dict] = {}
@@ -1070,54 +1161,86 @@ class ModelsPanel(QWidget):
             card.setObjectName("card")
             grid = QGridLayout(card)
             title = QLabel(f"<b>{spec.label}</b>")
+            best = QLabel("Best for this PC")
+            best.setObjectName("badge")
+            best.setVisible(False)
             details = _note(f"{spec.summary} {spec.languages} · {spec.size_mb:,} MB · {spec.license}")
             status = QLabel()
+            use = GlowButton("Use this model")
             download = GlowButton("Download")
             remove = GlowButton("Remove")
+            use.clicked.connect(lambda _=False, model_id=spec.id: self.use_requested.emit(model_id))
             download.clicked.connect(lambda _=False, model_id=spec.id: self.start_download(model_id))
             remove.clicked.connect(lambda _=False, model_id=spec.id: self.remove(model_id))
-            grid.addWidget(title, 0, 0)
-            grid.addWidget(status, 0, 1, Qt.AlignmentFlag.AlignRight)
+            heading = QHBoxLayout()
+            heading.setSpacing(10)
+            heading.addWidget(title)
+            heading.addWidget(best)
+            heading.addStretch()
+            heading.addWidget(status)
+            grid.addLayout(heading, 0, 0, 1, 2)
             grid.addWidget(details, 1, 0, 1, 2)
             buttons = QHBoxLayout()
             buttons.addStretch()
+            buttons.addWidget(use)
             buttons.addWidget(download)
             buttons.addWidget(remove)
             grid.addLayout(buttons, 2, 0, 1, 2)
             layout.addWidget(card)
-            self.rows[spec.id] = {"status": status, "download": download, "remove": remove}
+            self.rows[spec.id] = {"status": status, "download": download, "remove": remove, "use": use,
+                                  "best": best}
         self.error = _note("")
         layout.addWidget(self.error)
         self.timer = QTimer(self)
         self.timer.setInterval(500)
         self.timer.timeout.connect(self.refresh)
         self.refresh()
+        if not models.gpus_known():
+            self.timer.start()  # the cards learn what this computer's GPU can run as soon as it is known
 
     def installed(self, model_id: str) -> bool:
         return models.installed(self.root, model_id)
 
     def refresh(self) -> None:
+        busy = self.downloading is not None
+        if not busy and models.gpus_known():
+            self.timer.stop()
+        best = models.best_here()
         for model_id, row in self.rows.items():
             spec = models.get(model_id)
-            busy = self.downloading is not None
+            row["best"].setVisible(model_id == best)
             if model_id == self.downloading:
                 total = max(1, spec.size_bytes)
                 percent = min(99, int(100 * models.downloaded_bytes(self.root, model_id) / total))
                 row["status"].setText(f"Downloading… {percent}%")
+                _restyle(row["status"], "")
                 row["download"].setText("Cancel")
                 row["download"].setVisible(True)
                 row["download"].setEnabled(True)
                 row["remove"].setVisible(False)
+                row["use"].setVisible(False)
                 continue
             present = self.installed(model_id)
-            row["status"].setText("Installed" + (" · in use" if model_id == self.selected else "")
-                                  if present else "Not downloaded")
+            runs_here = models.known_usable(model_id) is not False
+            if not runs_here:
+                state, style = "Needs a graphics processor this PC does not have", "warning"
+            elif not present:
+                state, style = "Not downloaded", "muted"
+            elif model_id == self.chosen and model_id != self.selected:
+                state, style = "Installed · selected, Save to use it", "success"
+            elif model_id == self.selected:
+                state, style = "Installed · in use", "success"
+            else:
+                state, style = "Installed", "muted"
+            row["status"].setText(state)
+            _restyle(row["status"], style)
             row["download"].setText("Download")
-            # Show only the action that applies; Whistle shares models/ and is never removable here.
-            row["download"].setVisible(not present)
+            # Show only the actions that apply; Whistle shares models/ and is never removable here.
+            row["download"].setVisible(not present and runs_here)
             row["download"].setEnabled(not busy)
+            row["use"].setVisible(present and runs_here and model_id != self.chosen)
             row["remove"].setVisible(present and bool(spec.folder))
-            row["remove"].setEnabled(model_id != self.selected and not busy)
+            row["remove"].setEnabled(model_id not in (self.selected, self.chosen) and not busy)
 
     def start_download(self, model_id: str) -> None:
         if self.downloading == model_id:
@@ -1155,6 +1278,7 @@ class ModelsPanel(QWidget):
             last = output.strip().splitlines()[-1:] or ["the download did not complete"]
             self.error.setText(f"{models.get(model_id).label}: {last[0]}")
         self.refresh()
+        self.changed.emit(model_id)
 
     def remove(self, model_id: str) -> None:
         spec = models.get(model_id)
@@ -1167,6 +1291,7 @@ class ModelsPanel(QWidget):
         except Exception as exc:
             self.error.setText(str(exc))
         self.refresh()
+        self.changed.emit(model_id)
 
 
 def key_advice(spec: str) -> tuple[str, str]:
@@ -1196,7 +1321,9 @@ class SettingsDialog(_Dialog):
     key_captured = Signal(object)  # a virtual-key code, or None when nothing was pressed in time
     CAPTURE_SECONDS = 6.0
 
-    def __init__(self, settings: Settings, parent=None, root: Path | None = None):
+    def __init__(self, settings: Settings, parent=None, root: Path | None = None, download: str | None = None):
+        """`download` opens the Models tab and starts fetching that model; once it is there it is
+        selected, so that Save starts using it."""
         super().__init__(parent)
         if root is None:
             from .runtime import app_directory
@@ -1204,6 +1331,7 @@ class SettingsDialog(_Dialog):
         self.root = root
         self.settings = settings
         self.result_settings = None
+        self._wanted = download
         self.setWindowTitle("Dictation settings")
         self.resize(680, 640)
         layout = QVBoxLayout(self)
@@ -1221,9 +1349,21 @@ class SettingsDialog(_Dialog):
         models_page.addStretch()
         self.tabs.addTab(models_area, "Models")
         self.tabs.addTab(self._advanced_tab(settings), "Advanced")
+        self.models_panel.use_requested.connect(self._use_model)
+        self.models_panel.changed.connect(self._models_changed)
+        if download and download in models.CATALOG:
+            self.tabs.setCurrentWidget(models_area)
+            if models.installed(root, download):
+                self._use_model(download)
+            else:
+                self.models_panel.start_download(download)
         layout.addWidget(self.tabs, 1)
         layout.addWidget(_note("Settings stay on this computer. Changes apply to the next recording."))
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons = QDialogButtonBox()
+        self.save_button = GlowButton("Save")
+        self.save_button.setObjectName("primary")
+        buttons.addButton(self.save_button, QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton(GlowButton("Cancel"), QDialogButtonBox.ButtonRole.RejectRole)
         buttons.accepted.connect(self.save)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -1274,7 +1414,7 @@ class SettingsDialog(_Dialog):
         grid.setHorizontalSpacing(18)
         self.language_boxes: dict[str, QCheckBox] = {}
         for index, (code, name) in enumerate(LANGUAGE_NAMES.items()):
-            box = QCheckBox(name)
+            box = Tick(name)
             box.setChecked(code in spoken)
             box.toggled.connect(self._languages_changed)
             self.language_boxes[code] = box
@@ -1289,7 +1429,7 @@ class SettingsDialog(_Dialog):
             [(spec.label + ("" if models.installed(self.root, spec.id) else "  (not downloaded)"), spec.id)
              for spec in models.CATALOG.values()], settings.recognizer)
         form.addRow("Speech model", self.recognizer)
-        self.translate = QCheckBox("Translate speech into English text")
+        self.translate = Tick("Translate speech into English text")
         self.translate.setChecked(settings.translate_to_english)
         form.addRow("", self.translate)
         self.recognizer.currentIndexChanged.connect(self._model_changed)
@@ -1341,7 +1481,7 @@ class SettingsDialog(_Dialog):
         page.addLayout(form)
         page.addWidget(_note("Double-tap your key to start hands-free. Each sentence is written when you "
                              "pause; press the key once to finish. Enter is never pressed for you in this mode."))
-        self.escape = QCheckBox("Press Escape to cancel while recording or transcribing")
+        self.escape = Tick("Press Escape to cancel while recording or transcribing")
         self.escape.setChecked(settings.cancel_with_escape)
         page.addWidget(self.escape)
         self._languages_changed()
@@ -1413,8 +1553,31 @@ class SettingsDialog(_Dialog):
         self.language_note.setText(text)
         _restyle(self.language_note, style)
 
+    def _use_model(self, model_id: str) -> None:
+        """Choose a model from its card on the Models tab; it runs once Settings is saved."""
+        index = self.recognizer.findData(model_id)
+        if index < 0:
+            return
+        self.recognizer.setCurrentIndex(index)  # _model_changed tells the cards
+        if model_id != self.settings.recognizer:
+            self.models_panel.error.setText(f"{models.get(model_id).label} is selected. Save to start using it.")
+
+    def _models_changed(self, model_id: str) -> None:
+        """A download finished or a model was removed: the model list says what is there now."""
+        for index in range(self.recognizer.count()):
+            spec = models.get(self.recognizer.itemData(index))
+            self.recognizer.setItemText(index, spec.label + (
+                "" if models.installed(self.root, spec.id) else "  (not downloaded)"))
+        self._model_changed()
+        if model_id == self._wanted and models.installed(self.root, model_id):
+            self._wanted = None
+            self._use_model(model_id)
+
     def _model_changed(self, *_args) -> None:
         spec = models.get(self.recognizer.currentData())
+        if hasattr(self, "models_panel"):
+            self.models_panel.chosen = spec.id
+            self.models_panel.refresh()
         self.translate.setEnabled(spec.translate)
         self.translate.setToolTip("" if spec.translate else "Only Whisper small can translate.")
         missing = "" if models.installed(self.root, spec.id) else (
@@ -1440,15 +1603,15 @@ class SettingsDialog(_Dialog):
 
     def _text_tab(self, settings: Settings) -> QWidget:
         area, page = self._page()
-        self.cleanup = QCheckBox("Capitalize the first character and tidy punctuation spacing")
+        self.cleanup = Tick("Capitalize the first character and tidy punctuation spacing")
         self.cleanup.setChecked(settings.cleanup)
-        self.punctuation = QCheckBox("Add a final period when punctuation is missing")
+        self.punctuation = Tick("Add a final period when punctuation is missing")
         self.punctuation.setChecked(settings.terminal_punctuation)
-        self.space = QCheckBox("Add a space after inserted text")
+        self.space = Tick("Add a space after inserted text")
         self.space.setChecked(settings.trailing_space)
-        self.fuzzy = QCheckBox("Correct near-misses to personal dictionary words")
+        self.fuzzy = Tick("Correct near-misses to personal dictionary words")
         self.fuzzy.setChecked(settings.fuzzy_vocabulary)
-        self.fillers = QCheckBox("Remove filler sounds (uh, um) and repeated stutters")
+        self.fillers = Tick("Remove filler sounds (uh, um) and repeated stutters")
         self.fillers.setChecked(settings.remove_fillers)
         for box in (self.cleanup, self.punctuation, self.space, self.fuzzy, self.fillers):
             page.addWidget(box)
@@ -1497,7 +1660,7 @@ class SettingsDialog(_Dialog):
                              "press the write-again shortcut. Pressing Enter sends chat messages and forms, "
                              "so use it only where that is what you want."))
         page.addWidget(_section("Sound and overlay"))
-        self.sounds = QCheckBox("Play a short sound when recording starts and stops")
+        self.sounds = Tick("Play a short sound when recording starts and stops")
         self.sounds.setChecked(settings.audio_feedback)
         page.addWidget(self.sounds)
         form = QFormLayout()
@@ -1612,7 +1775,7 @@ class SettingsDialog(_Dialog):
         self.history_size.setValue(settings.history_size)
         form.addRow("Recent dictations to keep", self.history_size)
         page.addLayout(form)
-        self.keep_history = QCheckBox("Save the history text to data/history.json between sessions")
+        self.keep_history = Tick("Save the history text to data/history.json between sessions")
         self.keep_history.setChecked(settings.keep_history)
         page.addWidget(self.keep_history)
         page.addWidget(_note("Recordings are kept in memory only, so a dictation can be re-transcribed "
@@ -1633,7 +1796,7 @@ class SettingsDialog(_Dialog):
         page.addWidget(_note("Unloading frees the model's memory (up to about 2 GB). The next dictation "
                              "reloads it while you speak, so short dictations may wait a few seconds."))
         page.addWidget(_section("Microphone"))
-        self.keep_mic = QCheckBox("Keep the microphone open between dictations (instant start)")
+        self.keep_mic = Tick("Keep the microphone open between dictations (instant start)")
         self.keep_mic.setChecked(settings.keep_microphone_open)
         page.addWidget(self.keep_mic)
         page.addWidget(_note("The microphone then stays on while the app runs, and Windows shows its "
@@ -1641,18 +1804,24 @@ class SettingsDialog(_Dialog):
                              "before you pressed the shortcut, so the first word is not clipped. "
                              "That audio is held in memory only and discarded unless you dictate."))
         page.addWidget(_section("Windows"))
-        self.mute = QCheckBox("Mute the speakers while recording (restored afterwards)")
+        self.mute = Tick("Mute the speakers while recording (restored afterwards)")
         self.mute.setChecked(settings.mute_while_recording)
         page.addWidget(self.mute)
         from . import system
         try:
-            enabled = system.autostart_enabled()
+            enabled = system.autostart_enabled(self.root)
         except Exception:
             enabled = False
-        self.autostart = QCheckBox("Start with Windows, in the tray")
+        self.autostart = Tick("Start with Windows, in the tray")
         self.autostart.setChecked(enabled)
         self.start_with_windows = None
         page.addWidget(self.autostart)
+        self.start_menu = Tick("Show Whistle Dictation in the Start menu")
+        self.start_menu.setChecked(system.start_menu_enabled(self.root))
+        self.in_start_menu = None
+        page.addWidget(self.start_menu)
+        page.addWidget(_note("Both start this copy of the app. After you move its folder they are no longer "
+                             "ticked here: tick them again and save."))
         page.addWidget(_note("Command line: run the app with --toggle, --toggle-ai or --cancel to control "
                              "the running copy, for example from a launcher or another hotkey tool."))
 
@@ -1712,6 +1881,7 @@ class SettingsDialog(_Dialog):
         try:
             self.result_settings = self.collect()
             self.start_with_windows = self.autostart.isChecked()
+            self.in_start_menu = self.start_menu.isChecked()
             self.accept()
         except Exception as exc:
             QMessageBox.warning(self, "Check settings", str(exc))

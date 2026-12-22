@@ -15,7 +15,7 @@ Whisper large-v3-turbo runs on an Intel GPU or on the CPU, and Parakeet (several
 times faster on a CPU), Whisper small (which can translate) and the compact Whistle
 model are available in Settings.
 
-**Version 0.5.0 · Experimental · Windows AMD64**
+**Version 0.6.0 · Experimental · Windows AMD64**
 
 [Download Windows release](https://github.com/smafnan/whistle-dictation/releases/latest)
 · [User guide](docs/USER_GUIDE.md)
@@ -47,18 +47,29 @@ model are available in Settings.
 - Text typed into the focused field after checking it did not change; optional
   paste (clipboard restored, kept out of Win+V history), copy-only, and
   Enter / Ctrl+Enter. **Alt+Shift+Z** writes the last dictation again.
-- Optional start with Windows, always-open microphone with 0.3 s pre-roll, speaker
-  muting while recording, idle model unloading, sound themes, and command-line control.
+- Optional start with Windows, optional Start menu entry, always-open microphone
+  with 0.3 s pre-roll, speaker muting while recording, idle model unloading, sound
+  themes, and command-line control.
 
-All recognizers run speech locally. Setup downloads Whisper Turbo (about 1.62 GB),
-Parakeet (about 0.67 GB) and the GPU models your computer can run: Cohere
-Transcribe 2 Nano (about 0.53 GB) with a GPU that has a Vulkan driver, and the
-Intel-GPU Whisper model (about 0.83 GB) with an Intel GPU. Other models, including
-the full Cohere Transcribe 2 (about 2.35 GB), download from **Settings → Models**.
-On first start the app uses Cohere Transcribe 2 if it is installed and can run,
-otherwise Nano, otherwise the Intel-GPU Whisper model, otherwise Whisper Turbo on
-the CPU. If the GPU model it picks cannot start, it loads the next one, tells you
-and keeps that one. A model downloaded later is chosen in **Settings → General**.
+All recognizers run speech locally. The portable release bundles three models:
+Whistle (17 MB), Cohere Transcribe 2 Nano (about 0.53 GB, for a GPU) and Parakeet
+TDT 0.6B v3 (about 0.67 GB, for the CPU). Whisper Turbo for the CPU (about 1.62 GB)
+is no longer bundled, so that the ZIP stays under GitHub's 2 GiB limit for a
+release file. Setup, for a source installation, downloads Whisper Turbo, Parakeet
+and the GPU models your computer can run: Cohere Transcribe 2 Nano with a GPU that
+has a Vulkan driver, and the Intel-GPU Whisper model (about 0.83 GB) with an Intel
+GPU. Every other model, including the full Cohere Transcribe 2 (about 2.35 GB),
+downloads from **Settings → Models**.
+
+On first start the app uses the first of these that is installed and can run:
+Cohere Transcribe 2, Nano, the Intel-GPU Whisper model, Whisper Turbo on the CPU,
+then Parakeet. A fresh portable copy therefore starts on Nano when the PC has a
+GPU with a Vulkan driver that fits it, otherwise on Parakeet. If the GPU model it
+picks cannot start, it loads the next installed model further down that order,
+tells you and keeps that one. When the GPU could run a better model that is not
+downloaded, the first-run guide offers it with a download button. A model
+downloaded later is chosen with **Use this model** in **Settings → Models**, or in
+the **Speech model** list in **Settings → General**, and is used after **Save**.
 Live text while you speak, meeting captions and model fine-tuning remain future work.
 
 ## Install
@@ -103,8 +114,9 @@ tools too.
 1. The home page shows a short guide the first time. Tick the languages you
    dictate in, then click in the practice box, hold **Right Ctrl**, say a sentence
    and let go. Your words appear in the box.
-2. Click **Run a quick check…** once: it confirms that Windows delivers your key,
-   that the microphone hears you, and that typing and pasting work on this PC.
+2. Click **Run a quick check…** in the guide, or **Quick check…** in the sidebar,
+   once: it confirms that Windows delivers your key, that the microphone hears
+   you, and that typing and pasting work on this PC.
 3. Open any application, click into a text field, hold **Right Ctrl** and speak.
 4. For longer text, double-tap **Right Ctrl** and talk; each sentence is written
    when you pause. Press the key once to finish.
@@ -143,7 +155,8 @@ installs keep it beside the executable. These local files are excluded from Git.
 By default insertion types the text and leaves the clipboard alone; the optional
 paste method restores your clipboard afterwards. **Copy transcript** intentionally
 replaces its contents. The app adds itself to Windows startup only if you turn on
-**Start with Windows**.
+**Start with Windows**, and to the Start menu only if you turn on **Show Whistle
+Dictation in the Start menu**.
 
 ## Current limits and validation
 
@@ -166,11 +179,13 @@ before copying after partial delivery.
 
 The initial build passed **156 automated tests and 19 subtests**, native model
 diagnostics, synthetic speech recognition, and source/portable startup checks.
-Version 0.5.0 passes **611 automated tests and 19 subtests** from source; its
-portable build has not been produced yet. Measurements and what has not been
-checked by hand are listed in the [changelog](CHANGELOG.md): physical key presses,
-a live microphone, and typing and pasting into real applications still need the
-in-app **Quick check** on your desktop.
+Version 0.6.0 passes **638 automated tests and 19 subtests** from source. Its
+release ZIP was unpacked into an empty folder and checked there: the doctor, the
+offscreen start test, a model download and the transcription of a recorded clip
+all passed. Measurements and what has not been checked by hand are listed in the
+[changelog](CHANGELOG.md): physical key presses, a live microphone, and typing and
+pasting into real applications still need the in-app **Quick check** on your
+desktop.
 Live microphone quality and actual insertion into your intended applications
 remain desktop acceptance work. Those results are recorded in the
 [validation record](docs/VALIDATION.md), with a reproducible manual checklist in

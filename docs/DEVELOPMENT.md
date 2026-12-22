@@ -1,7 +1,7 @@
 # Development guide
 
-Whistle Dictation `v0.1.0` is a Python/Qt Windows application with a serialized
-Whistle worker process and small native Win32 adapters. Read the
+Whistle Dictation is a Python/Qt Windows application with one speech worker
+process, which loads the selected model, and small native Win32 adapters. Read the
 [architecture](ARCHITECTURE.md) for design decisions and the
 [runtime findings](runtime-findings.md) for the speech API and artifact contract.
 This guide covers development commands and the current packaging workflow.
@@ -43,7 +43,7 @@ local pinned `models/` layout; use setup or the explicit download command.
 | `src/whistle_dictation/theme.py` | Colour palettes (dark and light) and the stylesheet built from them |
 | `src/whistle_dictation/motion.py` | The frame clock and the springs every animation uses; switches motion off for tests and for Windows' reduced-motion setting |
 | `src/whistle_dictation/plate.py` | The plate of sand on the home page: grain simulation and its widget |
-| `src/whistle_dictation/widgets.py` | Self-painted controls: buttons, rail, key cap, counting numbers, page fade, title-bar tint |
+| `src/whistle_dictation/widgets.py` | Self-painted controls: buttons, checkboxes, rail, key cap, counting numbers, history rows, page fade, title-bar tint |
 | `src/whistle_dictation/session.py` | State transitions, request identity, and stale-result rejection |
 | `src/whistle_dictation/audio.py` | Bounded microphone capture, resampling, silence handling, and segmentation |
 | `src/whistle_dictation/engine.py` | Single worker process, shared audio transport, deadlines, and cleanup |
@@ -56,8 +56,11 @@ local pinned `models/` layout; use setup or the explicit download command.
 | `src/whistle_dictation/config.py` | Validated settings and atomic persistence |
 | `src/whistle_dictation/text.py` | Conservative cleanup and non-cascading phrase replacements |
 | `src/whistle_dictation/runtime.py` | Pinned downloads, artifact verification, and local runtime environment |
+| `src/whistle_dictation/models.py` | Model catalog with pinned files, download and verification; what this computer's GPU can run, the first-start choice and its fallback |
+| `src/whistle_dictation/system.py` | Opt-in Windows integration: speaker mute, start with Windows and the Start menu shortcut; the app's taskbar identity |
 | `tests/` | Audio, settings, formatting, state, native adapter, controller, worker, motion and sand contracts |
-| `scripts/` | Verification, packaging, preview, and license collection helpers |
+| `scripts/` | Verification, packaging, preview, icon, and license collection helpers |
+| `assets/whistle.ico` | Icon of the executable, written by `scripts/make_icon.py` |
 | `WhistleDictation.spec` | PyInstaller one-folder windowed build |
 | `docs/` | User documentation, design, validation, and acceptance procedures |
 
@@ -133,7 +136,7 @@ $env:PYTHONPATH = Join-Path $PWD 'src'
 
 | Command | What it checks |
 | --- | --- |
-| `--doctor` | Artifact verification, actual model load, empty result on synthetic silence, input enumeration, and Win32 input layout. Without a settings file it checks the model a first start would pick; while the saved model is still the app's automatic pick it checks that saved model. GPU models are tried in the speech worker first, and like the app it moves past those that crash, fail or hang while loading (listed under `gpu_model_warnings`) |
+| `--doctor` | Artifact verification, input enumeration, and Win32 input layout. It loads the model once, inside the speech worker (the same process type and deadlines the app uses), sends it one second of faint noise and expects empty text; no model loads in the doctor's own process, and `load_seconds` counts from the start of the worker. Without a settings file it checks the model a first start would use; while the saved model is still the app's automatic pick it checks that saved model. When such a GPU model crashes, fails or hangs while loading, it moves to the next installed model below it in the preference order, as the app does, and lists the failure under `gpu_model_warnings`. A model you chose, or a CPU model, is not replaced: its failure is the result |
 | `--smoke-test` | Offscreen Qt startup, temporary `Ctrl+Alt+Shift+F24` registration, spawned worker readiness, and clean shutdown. On a first start that loads a GPU model it saves that model to `data/settings.json`, as the app does |
 | `--transcribe` | Raw recognition of a supplied WAV of at most 30 seconds; no saved formatting/settings or insertion |
 | `--download-model` | Explicit online provisioning of the pinned runtime/model into the app root |
@@ -210,16 +213,46 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build.ps1
 ```
 
 The output is `dist/WhistleDictation/WhistleDictation.exe` with supporting files.
-The build script copies the pinned `models/` artifacts, portable README, detailed
-documentation, third-party notice, and collected dependency licenses. The spec
-uses a windowed one-folder build; keep the complete output directory together.
-Build on the intended platform rather than treating this as a cross-compilation
-workflow. The validated output is Windows AMD64 and currently unsigned.
+The build script copies three models from the project's `models/` folder: Whistle
+with its runtime (17 MB), Cohere Transcribe 2 Nano (0.53 GB, GPU) and Parakeet TDT
+0.6B v3 (0.67 GB, CPU). It stops and names the download command when one of them
+is missing. CPU Whisper large-v3-turbo (1.62 GB) is no longer bundled, so that the
+release ZIP stays under GitHub's 2 GiB limit for a release file; every other model
+is downloaded in the app under Settings → Models. The script also copies the
+portable README, detailed documentation, third-party notice, and collected
+dependency licenses. The spec uses a windowed one-folder build; keep the complete
+output directory together. Build on the intended platform rather than treating
+this as a cross-compilation workflow. The validated output is Windows AMD64 and
+currently unsigned.
 
-The portable app resolves its root beside the executable and creates a new
-`data/` directory there. Source settings and logs are not intentionally copied
-into a fresh build. If reusing a previous output directory, inspect it for old
-mutable files before creating a distribution archive.
+To use the build on the development PC without downloading models again, add
+`-LocalModels`:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build.ps1 -LocalModels
+```
+
+It hard-links every other model folder found in the project's `models\` into the
+build, or copies the files where a hard link cannot be made. `PackageRelease.ps1`
+leaves those models out of the release ZIP.
+
+The executable's icon is `assets/whistle.ico`, named in the spec. It is generated
+from the same drawing as the tray icon (`ui.icon_pixmap`). After changing that
+drawing, write the file again and rebuild:
+
+```powershell
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe scripts\make_icon.py
+```
+
+The portable app resolves its root beside the executable and keeps its `data/`
+folder and downloaded models there. `Build.ps1` refuses to run while the app is
+running from `dist\WhistleDictation`. It keeps the `data` folder and the models of
+an existing build across a rebuild: it moves them aside to
+`dist\WhistleDictation.kept` and puts them back. If an interrupted build leaves
+that folder behind, the next build stops until its `data` and `models` folders are
+moved back and the empty folder is deleted. Source settings and logs are not
+copied into a build, and `PackageRelease.ps1` leaves `data/` out of the archive.
 
 Create the distributable ZIP and checksum file with:
 
@@ -228,14 +261,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\PackageRelease.ps1
 ```
 
 The script reads the project version and writes
-`releases/WhistleDictation-v0.1.0-windows-x64.zip` plus `releases/SHA256SUMS.txt`
+`releases/WhistleDictation-v<version>-windows-x64.zip` plus `releases/SHA256SUMS.txt`
 for this version. It checks the AMD64 manifest and required files, keeps the
 complete portable folder layout, and excludes `data/`, logs, WAV files, and
-common sensitive file types. Under `models/` it ships only what `Build.ps1` placed
-there; models downloaded by running the build (for example the Cohere models from
-Settings → Models) are left out and listed. The required files include the
-transcribe.cpp native library, its Vulkan backend, the `entry_points.txt` it is
-found by, and its licence. Generated archives belong in release assets rather
+common sensitive file types. Under `models/` it ships only the three bundled
+models: Whistle with its runtime and manifest, Cohere Transcribe 2 Nano and
+Parakeet TDT 0.6B v3. Models added with `-LocalModels` or downloaded by running
+the build (for example Cohere Transcribe 2 from Settings → Models) are left out
+and listed. The required files include the bundled model files, the Cohere
+Transcribe licence and notice, the transcribe.cpp native library, its Vulkan
+backend, the `entry_points.txt` it is found by, and its licence. The script prints
+the size of the ZIP and warns when it is 2 GiB or larger, because GitHub does not
+accept a release file of that size. The warning does not stop the script, so read
+the printed size. Generated archives belong in release assets rather
 than source commits. Review the actual archive contents before uploading it.
 
 Validate the packaged build's startup, local artifact load, and clean shutdown

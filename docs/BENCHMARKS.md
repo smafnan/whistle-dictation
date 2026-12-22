@@ -45,7 +45,11 @@ In the app, the speech worker was ready 2.0 s after start with Nano, 6.2 s with
 Cohere Transcribe 2 and 5.0 s with Whisper on the Intel GPU. The very first
 transcribe.cpp run on a computer took about 7.5 s once, while the GPU programs were
 prepared; later first runs took 0.1 to 0.3 s. The app makes that first run while it
-loads the model.
+loads the model. Since 0.6.0 it makes a second one there, on 28 seconds of silence,
+the longest piece a dictation is cut into: without it the first real dictation
+after loading Cohere Transcribe 2 took 1.5 to 1.9 s for an 8-second recording in 3
+of 4 fresh starts, with it about 0.3 s in 4 of 4. Loading takes about 0.6 s longer
+for it; Nano was fast both ways.
 
 ## The wait you feel
 

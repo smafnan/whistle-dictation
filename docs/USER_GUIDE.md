@@ -1,6 +1,6 @@
 # User guide
 
-This guide covers Whistle Dictation `v0.5.0`. For installation, start with the
+This guide covers Whistle Dictation `v0.6.0`. For installation, start with the
 [repository README](../README.md). This release is an experimental Windows tray
 application; test your microphone and intended text fields before relying on it
 for daily use.
@@ -8,7 +8,8 @@ for daily use.
 Everything that could send data, keep data, or act on other applications is off
 by default: typing (not pasting), no Enter key, no AI clean-up, history kept in
 memory only, the microphone opened only while you dictate, and no Windows startup
-entry. Each section below says how to turn a feature on and what it changes.
+or Start menu entry. Each section below says how to turn a feature on and what it
+changes.
 
 ## Start and run the quick check
 
@@ -47,6 +48,15 @@ The first time, the home page shows a short guide:
 
 **Done** puts the statistics back on the home page.
 
+When the graphics processor of this PC could run a better model than the one in
+use, and that model is not downloaded, the guide shows one more line, for example
+"Cohere Transcribe 2 is the most accurate model this PC can run.", with a
+**Download 2.4 GB…** button. The button opens Settings on the Models tab and
+starts the download. When it finishes the model is selected; click **Save** to
+start using it. The offer appears only in this guide, never afterwards. The model
+stays available under **Settings → Models**. While the offer is shown it takes the
+place of the guide's quick-check button; use **Quick check…** in the sidebar.
+
 Click **Quick check…** (in the guide or the sidebar) once on a new computer. It
 runs four real tests and tells you what to change when one fails:
 
@@ -73,8 +83,11 @@ Click **Compare models…**. Read the five sentences shown, one at a time, with 
 microphone you dictate with (**Record**, read, **Stop**; **Record previous again**
 redoes one). Then click **Compare models**: every downloaded model transcribes
 your recordings in its own temporary worker, and a table shows the words each got
-wrong, its error rate and its speed per sentence. Select a row and click **Use
-selected model** to make it your dictation model.
+wrong, its error rate and its speed per sentence. When the comparison finishes,
+the model with the fewest words wrong is shown in bold and is selected. A model
+that could not run is named in the status line above the table. Click **Use
+selected model** to make the selected row your dictation model, or select another
+row first.
 
 The recordings stay in memory and are discarded when the window closes. The
 scores compare the raw recognizer output, before any clean-up, against the exact
@@ -216,7 +229,11 @@ an error or a run longer than 30 seconds keeps the text unchanged.
 ## History and re-transcribing
 
 The main window lists your recent dictations (5 by default; **Settings →
-Advanced** sets 0–50, where 0 turns history off). Select an entry to see its text,
+Advanced** sets 0–50, where 0 turns history off). Each row has two lines: the time
+(or the date, for an earlier day) and the words, and under them the model, how
+many seconds were spoken and how long writing took. A small label marks an entry
+as *hands-free*, *not inserted*, *re-transcribed* or *microphone test*. An empty
+history says what will appear there. Select an entry to see its text,
 model and timing. **Copy transcript**, **Delete** and **Clear all** act on it.
 
 Each entry keeps its recording in memory until the app quits, so **Re-transcribe**
@@ -236,13 +253,30 @@ whether they are installed, and download progress. Downloads are pinned to a fix
 upstream version and checked with SHA256 before use; **Remove** deletes a model
 you do not use.
 
+Every downloaded model that this PC can run has a **Use this model** button,
+except the one that is already selected. The button selects the model, the same as
+the **Speech model** list on the General tab, and the model is used after
+**Save**. Each card shows its status:
+
+| Status | Meaning |
+| --- | --- |
+| Installed · in use | The model that is running now |
+| Installed · selected, Save to use it | Selected in this dialog; it is used after **Save** |
+| Installed | Downloaded; **Use this model** selects it |
+| Not downloaded | **Download** fetches it |
+| Needs a graphics processor this PC does not have | A GPU model this PC cannot run; no download is offered |
+
+The card of the best model for this PC is marked **Best for this PC**. That is the
+first model this PC can run in the first-start order given below, whether it is
+downloaded or not.
+
 | Model | Size | Languages | Notes |
 | --- | --- | --- | --- |
 | Cohere Transcribe 2 · GPU | 2.35 GB | 14 | Fewest errors: half the German errors of Whisper large-v3-turbo; about 0.2 to 0.5 s per dictation on an Intel Arc GPU |
 | Cohere Transcribe 2 Nano · GPU (default with a suitable GPU) | 0.53 GB | 14 | Fastest to answer: about 0.1 to 0.2 s per dictation on an Intel Arc GPU; as accurate as Whisper large-v3-turbo |
 | Whisper large-v3-turbo · Intel GPU | 0.83 GB | 99 | Uses language and dictionary hints; about 0.3 s per dictation on an Intel Arc GPU |
-| Whisper large-v3-turbo (default without a suitable GPU) | 1.6 GB | 99 | Uses language and dictionary hints; about 5 to 6 s per dictation on a CPU |
-| Parakeet TDT 0.6B v3 | 0.67 GB | 25 European | Several times faster than Whisper large-v3-turbo on a CPU; detects the language itself |
+| Whisper large-v3-turbo (default without a suitable GPU in a source installation) | 1.6 GB | 99 | Uses language and dictionary hints; about 5 to 6 s per dictation on a CPU |
+| Parakeet TDT 0.6B v3 (default without a suitable GPU in the portable build) | 0.67 GB | 25 European | Several times faster than Whisper large-v3-turbo on a CPU; detects the language itself |
 | Parakeet TDT 0.6B v2 | 0.66 GB | English | As fast as v3 |
 | Whisper small | 0.49 GB | 99 | Can translate your speech into English text |
 | Whistle | 17 MB | 7 | Tiny and fastest to load, least accurate |
@@ -255,13 +289,20 @@ can tick. Setup downloads Nano when it finds a GPU with a Vulkan driver, and the
 Intel-GPU Whisper model when it finds an Intel GPU; an Intel Arc laptop gets both.
 Setup does not fetch the full Cohere Transcribe 2: use its **Download** button.
 
+The portable build comes with three models: Whistle, Nano and Parakeet TDT 0.6B
+v3. Whisper large-v3-turbo for the CPU is no longer part of it; download it here,
+like every other model.
+
 On its first start the app chooses the best installed model this computer can run,
 in this order: Cohere Transcribe 2, Nano, Whisper large-v3-turbo on the Intel GPU,
-Whisper large-v3-turbo on the CPU, then the others. If the model it picked needs
+Whisper large-v3-turbo on the CPU, Parakeet TDT 0.6B v3, then the others. A fresh
+portable copy therefore starts on Nano when this PC has a GPU with a Vulkan driver
+that fits it, otherwise on Parakeet v3. If the model it picked needs
 the GPU and cannot start there (an untested graphics driver, too little graphics
-memory), it loads the next one in that order, says so and keeps that one. After
-that it keeps your choice; change it under **Settings → General → Speech model** or with **Compare
-models…**.
+memory), it loads the next installed model further down that order, never one
+above it, says so and keeps that one. After that it keeps your choice; change it
+under **Settings → General → Speech model**, with **Use this model** on the Models
+tab, or with **Compare models…**.
 
 Parakeet and the Cohere models take no dictionary hints; your dictionary still
 applies through near-miss correction. They cannot translate: **Translate speech
@@ -293,6 +334,14 @@ cancelled dictation can never insert its text later.
 Closing the main window hides it while the tray app keeps running. **Settings →
 Advanced → Start with Windows** adds the app to your sign-in programs (current
 user only); it is off by default.
+
+**Settings → Advanced → Windows → Show Whistle Dictation in the Start menu** adds
+a Start menu entry for your user account; it is off by default too. The entry is
+one shortcut file that opens this copy of the app: `WhistleDictation.exe` in a
+portable installation, `Run.cmd` in a source installation. Unticking the box and
+saving removes it. Both boxes are about this copy of the app: they are ticked only
+when the entry starts it. After you move its folder they are unticked, and ticking
+them again and saving points the entries at the new place.
 
 ## Command line
 
@@ -337,12 +386,13 @@ starts.
 | Output | Recording overlay | Bottom | Bottom, top, beside the text cursor, or hidden |
 | Output | Appearance | Dark | Or light, or match Windows. The plate of sand and the overlay are dark in every theme |
 | AI | AI clean-up and its options | Off | See *AI clean-up* |
-| Models | Downloads | — | See *Choosing and downloading models* |
+| Models | Downloads, **Use this model** | — | See *Choosing and downloading models* |
 | Advanced | History size, save history text | 5, off | See *History* |
 | Advanced | Unload the speech model when idle | Never | 2–60 minutes; the next dictation reloads it while you speak |
 | Advanced | Keep the microphone open | Off | Instant start, plus the 0.3 s before the shortcut press |
 | Advanced | Mute speakers while recording | Off | Restored afterwards; speakers you had muted stay muted |
 | Advanced | Start with Windows | Off | Current-user sign-in entry |
+| Advanced | Show Whistle Dictation in the Start menu | Off | Current-user shortcut to this copy of the app |
 
 A single key can be Right Ctrl, Right Shift, Right Alt, Caps Lock, Pause, Scroll
 Lock, Insert, the Menu key, the Copilot key, Home, End, Page Up, Page Down or F1 to
@@ -447,6 +497,7 @@ text. Lost microphone audio also suppresses automatic insertion.
 | `data/sounds/` | Generated sound-cue files, and your own custom cues |
 | `models/` | Downloaded, checksum-verified models and the runtime |
 | `HKCU\...\Run` value `WhistleDictation` | Only if *Start with Windows* is on |
+| `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Whistle Dictation.lnk` | Only if *Show Whistle Dictation in the Start menu* is on |
 
 Recognition always runs on this computer. With AI clean-up on, transcript text
 (never audio) goes to the configured server; the default is Ollama on this

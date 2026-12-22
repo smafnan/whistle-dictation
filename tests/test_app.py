@@ -164,9 +164,13 @@ def harness(monkeypatch, tmp_path, qt_application):
     monkeypatch.setattr(app_module, "insert_text", insertion)
     # Tests must never read or write the real Run key.
     autostart_writes = []
-    monkeypatch.setattr(app_module.system, "autostart_enabled", lambda: False)
+    monkeypatch.setattr(app_module.system, "autostart_enabled", lambda root: False)
     monkeypatch.setattr(app_module.system, "set_autostart",
                         lambda wanted, command: autostart_writes.append((wanted, command)))
+    start_menu_writes = []  # never the real Start menu of the computer running the tests
+    monkeypatch.setattr(app_module.system, "start_menu_enabled", lambda root: False)
+    monkeypatch.setattr(app_module.system, "set_start_menu",
+                        lambda wanted, root: start_menu_writes.append((wanted, root)))
     cues = Mock()
     monkeypatch.setattr(app_module, "play_cue", cues)
 
@@ -187,7 +191,7 @@ def harness(monkeypatch, tmp_path, qt_application):
         build=build, engine=engine, hotkeys=hotkeys, recorders=recorders,
         target=target, capture=capture, insertion=insertion, qt=qt_application,
         monkeypatch=monkeypatch, hotkey_state=hotkey_state, cues=cues,
-        autostart_writes=autostart_writes,
+        autostart_writes=autostart_writes, start_menu_writes=start_menu_writes,
     )
 
     for controller in controllers:
@@ -931,6 +935,45 @@ def test_models_panel_shows_status_and_guards_the_model_in_use(models_panel):
     assert rows["parakeet_en"]["status"].text() == "Not downloaded"
     assert rows["parakeet_en"]["download"].isEnabled() and rows["parakeet_en"]["remove"].isHidden()
     assert rows["whistle"]["remove"].isHidden()  # shares models/ with the runtime
+    # A downloaded model that is not the chosen one can be chosen from its card.
+    assert not rows["parakeet"]["use"].isHidden() and rows["turbo"]["use"].isHidden()
+    assert rows["parakeet_en"]["use"].isHidden()
+
+
+def test_models_panel_marks_a_model_chosen_until_settings_are_saved(models_panel):
+    panel, rows = models_panel.panel, models_panel.panel.rows
+    asked = []
+    panel.use_requested.connect(asked.append)
+    rows["parakeet"]["use"].click()
+    assert asked == ["parakeet"]
+    panel.chosen = "parakeet"  # what Settings does with the request
+    panel.refresh()
+    assert rows["parakeet"]["status"].text() == "Installed · selected, Save to use it"
+    assert rows["parakeet"]["use"].isHidden() and not rows["turbo"]["use"].isHidden()
+    assert rows["turbo"]["status"].text() == "Installed · in use"
+    # Neither the running model nor the chosen one can be removed.
+    assert not rows["parakeet"]["remove"].isEnabled() and not rows["turbo"]["remove"].isEnabled()
+
+
+def test_models_panel_says_what_this_computers_gpu_can_run(models_panel, monkeypatch):
+    panel, rows, ui = models_panel.panel, models_panel.panel.rows, models_panel.ui
+    # Until the GPU is known nothing is marked and nothing is ruled out.
+    monkeypatch.setattr(ui.models, "_GPUS", {})
+    panel.refresh()
+    assert all(row["best"].isHidden() for row in rows.values())
+    assert not rows["cohere"]["download"].isHidden() and rows["cohere"]["status"].text() == "Not downloaded"
+    monkeypatch.setattr(ui.models, "_GPUS", {
+        "gguf": [("Intel(R) Arc(TM) 140V GPU (16GB)", 19_293_264_568)], "openvino": []})
+    panel.refresh()
+    assert [model_id for model_id, row in rows.items() if not row["best"].isHidden()] == ["cohere"]
+    assert not rows["cohere"]["download"].isHidden()
+    # A model whose GPU is missing here cannot be downloaded or chosen by mistake.
+    assert rows["turbo_gpu"]["download"].isHidden() and rows["turbo_gpu"]["use"].isHidden()
+    assert "graphics processor" in rows["turbo_gpu"]["status"].text()
+    monkeypatch.setattr(ui.models, "_GPUS", {"gguf": [], "openvino": []})
+    panel.refresh()
+    assert [model_id for model_id, row in rows.items() if not row["best"].isHidden()] == ["turbo"]
+    assert rows["cohere"]["download"].isHidden()
 
 
 def test_models_panel_downloads_in_a_child_process_and_can_cancel(models_panel, tmp_path):
@@ -953,8 +996,114 @@ def test_models_panel_reports_failed_and_completed_downloads(models_panel):
     assert "network unreachable" in panel.error.text()
     panel.start_download("whisper_small")
     models_panel.present.add("whisper_small")
+    changed = []
+    panel.changed.connect(changed.append)
     FakeProcess.instances[-1].finish(0)
     assert panel.rows["whisper_small"]["status"].text() == "Installed"
+    assert changed == ["whisper_small"] and not panel.rows["whisper_small"]["use"].isHidden()
+
+
+def settings_dialog(models_panel, tmp_path, **options):
+    dialog = models_panel.ui.SettingsDialog(Settings(recognizer="turbo"), None, tmp_path, **options)
+    dialog.models_panel.timer.stop()
+    return dialog
+
+
+def test_choosing_a_model_on_its_card_selects_it_for_saving(models_panel, tmp_path):
+    dialog = settings_dialog(models_panel, tmp_path)
+    try:
+        dialog.models_panel.rows["parakeet"]["use"].click()
+        assert dialog.recognizer.currentData() == "parakeet"
+        assert dialog.models_panel.chosen == "parakeet" and "Save" in dialog.models_panel.error.text()
+        assert dialog.collect().recognizer == "parakeet"
+        # Choosing in the list on the General tab is the same choice.
+        dialog.recognizer.setCurrentIndex(dialog.recognizer.findData("turbo"))
+        assert dialog.models_panel.chosen == "turbo"
+        assert dialog.models_panel.rows["turbo"]["status"].text() == "Installed · in use"
+    finally:
+        dialog.deleteLater()
+
+
+def test_an_offered_model_is_downloaded_and_then_selected(models_panel, tmp_path):
+    dialog = settings_dialog(models_panel, tmp_path, download="whisper_small")
+    try:
+        assert dialog.tabs.tabText(dialog.tabs.currentIndex()) == "Models"
+        assert dialog.models_panel.downloading == "whisper_small"
+        assert "(not downloaded)" in dialog.recognizer.itemText(dialog.recognizer.findData("whisper_small"))
+        assert dialog.recognizer.currentData() == "turbo"  # nothing changes until the files are there
+        models_panel.present.add("whisper_small")
+        FakeProcess.instances[-1].finish(0)
+        assert dialog.recognizer.currentData() == "whisper_small"
+        assert "(not downloaded)" not in dialog.recognizer.currentText()
+        assert "Save" in dialog.models_panel.error.text()
+    finally:
+        dialog.models_panel.timer.stop()
+        dialog.deleteLater()
+
+
+def test_an_offered_download_that_fails_changes_nothing(models_panel, tmp_path):
+    dialog = settings_dialog(models_panel, tmp_path, download="whisper_small")
+    try:
+        FakeProcess.instances[-1].finish(1)
+        assert dialog.recognizer.currentData() == "turbo"
+        assert "network unreachable" in dialog.models_panel.error.text()
+    finally:
+        dialog.models_panel.timer.stop()
+        dialog.deleteLater()
+
+
+def offer_scene(harness, present, gpus):
+    harness.monkeypatch.setattr(app_module.models, "installed", lambda root, model_id: model_id in present)
+    harness.monkeypatch.setattr(app_module.models, "_GPUS", gpus)
+
+
+BIG_GPU = {"gguf": [("Intel(R) Arc(TM) 140V GPU (16GB)", 19_293_264_568)], "openvino": []}
+
+
+def test_first_run_guide_offers_the_better_model_this_computer_can_run(harness):
+    offer_scene(harness, {"cohere_nano", "parakeet"}, {})
+    controller = harness.build()
+    window = controller.window
+    assert window.onboarding and window.offer.isHidden()  # the GPU is not known yet: nothing is offered
+    harness.monkeypatch.setattr(app_module.models, "_GPUS", BIG_GPU)
+    controller.tick()
+    assert not window.offer.isHidden() and window.offered_model == "cohere"
+    assert "Cohere Transcribe 2" in window.offer_text.text() and "2.4 GB" in window.offer_button.text()
+    opened = []
+
+    def dialog(settings, parent, root, **options):
+        opened.append(options)
+        return SimpleNamespace(exec=lambda: 0, result_settings=None)
+
+    harness.monkeypatch.setattr(app_module, "SettingsDialog", dialog)
+    window.offer_button.click()
+    assert opened == [{"download": "cohere"}]
+
+
+def test_no_model_is_offered_without_a_gpu_or_after_the_guide(harness):
+    offer_scene(harness, {"parakeet"}, {"gguf": [], "openvino": []})
+    controller = harness.build()
+    assert controller.window.offer.isHidden() and controller.window.offered_model is None
+    harness.monkeypatch.setattr(app_module.models, "_GPUS", BIG_GPU)
+    controller._offer_due = True
+    controller.tick()
+    assert not controller.window.offer.isHidden()
+    controller.finish_onboarding()
+    controller.tick()
+    assert controller.window.offer.isHidden() and controller.window.offered_model is None
+
+
+def test_the_offer_goes_away_once_the_model_is_downloaded(harness):
+    present = {"cohere_nano"}
+    offer_scene(harness, present, BIG_GPU)
+    controller = harness.build()
+    assert controller.window.offered_model == "cohere"
+    present.add("cohere")
+    harness.monkeypatch.setattr(app_module, "SettingsDialog",
+                                lambda *args, **options: SimpleNamespace(exec=lambda: 0, result_settings=None))
+    controller.edit_settings()
+    controller.tick()
+    assert controller.window.offer.isHidden()
 
 
 def test_models_panel_removes_only_after_confirmation(models_panel, monkeypatch):
@@ -1447,13 +1596,44 @@ def test_mute_is_off_by_default(harness, speakers):
 
 def test_start_with_windows_is_applied_from_settings(harness, monkeypatch):
     calls = []
-    monkeypatch.setattr(app_module.system, "autostart_enabled", lambda: False)
+    monkeypatch.setattr(app_module.system, "autostart_enabled", lambda root: False)
     monkeypatch.setattr(app_module.system, "set_autostart", lambda wanted, command: calls.append((wanted, command)))
     controller = harness.build()
     dialog = SimpleNamespace(exec=lambda: 1, result_settings=controller.settings, start_with_windows=True)
     monkeypatch.setattr(app_module, "SettingsDialog", lambda *args, **kwargs: dialog)
     controller.edit_settings()
     assert calls == [(True, app_module.system.autostart_command(controller.root))]
+
+
+def test_start_menu_entry_is_added_and_removed_from_settings(harness, monkeypatch):
+    controller = harness.build()
+    dialog = SimpleNamespace(exec=lambda: 1, result_settings=controller.settings, in_start_menu=True)
+    monkeypatch.setattr(app_module, "SettingsDialog", lambda *args, **kwargs: dialog)
+    controller.edit_settings()
+    assert harness.start_menu_writes == [(True, controller.root)]
+    controller.edit_settings()  # (the fake says it is not there, so it is written again)
+    monkeypatch.setattr(app_module.system, "start_menu_enabled", lambda root: True)
+    controller.edit_settings()  # already there: left alone
+    assert harness.start_menu_writes == [(True, controller.root)] * 2
+    dialog.in_start_menu = False
+    controller.edit_settings()
+    assert harness.start_menu_writes[-1] == (False, controller.root)
+
+
+def test_a_start_menu_entry_that_cannot_be_written_is_reported_and_settings_still_save(harness, monkeypatch):
+    def refuse(wanted, root):
+        raise OSError("access denied")
+
+    warnings = []
+    monkeypatch.setattr(app_module.system, "set_start_menu", refuse)
+    monkeypatch.setattr(app_module.QMessageBox, "warning", lambda *args: warnings.append(args[1:]))
+    controller = harness.build()
+    dialog = SimpleNamespace(exec=lambda: 1, result_settings=replace(controller.settings, trailing_space=False),
+                             in_start_menu=True)
+    monkeypatch.setattr(app_module, "SettingsDialog", lambda *args, **kwargs: dialog)
+    controller.edit_settings()
+    assert warnings == [("Start menu", "Could not change it: access denied")]
+    assert controller.settings.trailing_space is False
 
 
 def test_always_on_microphone_is_opened_once_and_reused(harness):
@@ -1510,7 +1690,7 @@ def test_mock_dialogs_never_change_windows_startup(harness):
     dialog.result_settings = controller.settings
     harness.monkeypatch.setattr(app_module, "SettingsDialog", Mock(return_value=dialog))
     controller.edit_settings()
-    assert harness.autostart_writes == []
+    assert harness.autostart_writes == [] and harness.start_menu_writes == []
 
 
 def test_ai_result_from_a_real_worker_thread_is_delivered_through_qt(harness, monkeypatch):
@@ -2466,10 +2646,24 @@ def test_fallback_model_is_kept_once_it_runs(harness, tmp_path):
     first_start_with_gpu_models(harness)
     controller = harness.build(ready=False)
     controller.handle_event(LOAD_FAILED)
-    assert saved_model(tmp_path) is None  # nothing is saved until the new model has started
+    saved = app_module.load_settings(tmp_path / "data" / "settings.json")
+    # Saved at once, still as the app's own pick and with the first-run guide still to come.
+    assert saved.recognizer == "turbo_gpu" and saved.automatic_model and not saved.onboarded
     controller.handle_event({"kind": "ready"})
-    assert saved_model(tmp_path) == "turbo_gpu"
+    saved = app_module.load_settings(tmp_path / "data" / "settings.json")
+    assert saved.recognizer == "turbo_gpu" and not saved.automatic_model
     assert harness.build(ready=False).engine.recognizer == "turbo_gpu"  # the next start skips the failed one
+
+
+def test_quitting_while_the_fallback_model_loads_does_not_bring_the_failed_one_back(harness, tmp_path):
+    first_start_with_gpu_models(harness)
+    controller = harness.build(ready=False)
+    controller.handle_event(LOAD_FAILED)
+    controller.shutdown()  # before the new model was ready
+    again = harness.build(ready=False)
+    assert again.engine.recognizer == "turbo_gpu" and again.settings.automatic_model
+    again.handle_event({"kind": "error", "request_id": None, "message": "OpenVINO failed"})
+    assert again.engine.recognizer == "turbo"  # still the app's pick, so it can move on once more
 
 
 def test_fallback_replaces_a_failed_pick_the_first_run_guide_saved(harness, tmp_path):

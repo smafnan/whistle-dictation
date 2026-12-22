@@ -635,7 +635,10 @@ def test_overlay_reports_what_it_shows(application):
         pill.display("Writing…", screen, state="working")
         pill.display("Inserted", screen, state="done", hide_after_ms=20)
         assert seen == ["listening", "handsfree", "working", "done"]
-        QTest.qWait(120)
+        for _ in range(100):  # 20 ms on a quiet computer; a busy one needs longer
+            QTest.qWait(30)
+            if seen[-1] == "idle":
+                break
         assert seen[-1] == "idle" and not pill.isVisible()
         pill.display("Hold the key to talk", screen)  # a hint is not an activity
         assert seen[-1] == "idle"

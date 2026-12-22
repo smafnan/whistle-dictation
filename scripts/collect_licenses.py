@@ -45,6 +45,10 @@ def main():
                     destination / "Whisper-Turbo-MIT.txt")
     shutil.copyfile(root / "models" / "PARAKEET-NOTICE.txt",
                     destination / "Parakeet-CC-BY-4.0-NOTICE.txt")
+    # The Cohere models are Apache-2.0 as well: the same license text, and their own notice.
+    shutil.copyfile(license_path, destination / "Cohere-Transcribe-Apache-2.0.txt")
+    shutil.copyfile(root / "models" / "COHERE-NOTICE.txt",
+                    destination / "Cohere-Transcribe-NOTICE.txt")
 
 
 if __name__ == "__main__":

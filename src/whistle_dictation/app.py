@@ -155,6 +155,8 @@ class TrayApplication(QObject):
         self.window.voice_button.clicked.connect(self.voice_check)
         self.window.check_button.clicked.connect(self.self_test)
         self.window.welcome_done.clicked.connect(self.finish_onboarding)
+        self.window.offer_button.clicked.connect(self.get_offered_model)
+        self._offer_due = True  # worked out in tick(), once this computer's GPUs are known
         self.window.languages_chosen.connect(self._languages_chosen)
         self.window.history_list.currentItemChanged.connect(lambda *_: self._show_selected())
         self._refresh_models()
@@ -812,6 +814,8 @@ class TrayApplication(QObject):
     def tick(self) -> None:
         if self._closed:
             return
+        if self._offer_due and models.gpus_known():
+            self._refresh_offer()
         self.side.poll()
         self._maybe_unload()
         if self._locked and self.session.state == State.RECORDING and self.recorder:
@@ -883,8 +887,8 @@ class TrayApplication(QObject):
             if self.settings.automatic_model:
                 # The model the app picked runs here: from now on it is kept like a chosen one, and
                 # later failures go through Retry. A GPU model, or one that replaced a failed model,
-                # is saved, so a later start neither swaps it after a passing failure (a game
-                # holding graphics memory) nor tries the failed model again.
+                # is saved as such, so a later start does not swap it after a passing failure (a
+                # game holding graphics memory).
                 self.settings = replace(self.settings, automatic_model=False)
                 if (self.settings_path.exists() or self._failed_models
                         or models.get(self.settings.recognizer).needs_gpu):
@@ -949,10 +953,10 @@ class TrayApplication(QObject):
         failed = self.engine.recognizer
         if not self.settings.automatic_model or self._engine_ready or not models.get(failed).needs_gpu:
             return False
-        self._failed_models.add(failed)
-        chosen = models.recommended(self.root, exclude=self._failed_models)
-        if chosen in self._failed_models:
+        chosen = models.fallback(self.root, failed)
+        if chosen is None:
             return False
+        self._failed_models.add(failed)
         LOGGER.warning("%s could not start (%s); falling back to %s", failed, reason, chosen)
         self._close_engine()
         self.settings = replace(self.settings, recognizer=chosen)
@@ -965,8 +969,9 @@ class TrayApplication(QObject):
             self._queued = (request_id, captured, replace(queued_settings, recognizer=chosen))
         for segment in self._segments:
             segment["settings"] = replace(segment["settings"], recognizer=chosen)
-        if self.settings_path.exists():
-            self._save_model_choice()  # an earlier save named the failed model; it stays automatic
+        # Saved at once, still as the app's own pick: quitting while the new model loads must not
+        # bring the failed one back at the next start.
+        self._save_model_choice()
         self.window.apply_settings(self.settings)
         try:
             self._start_engine()
@@ -1259,6 +1264,17 @@ class TrayApplication(QObject):
         if not self.settings.onboarded:
             self._apply_settings(replace(self.settings, onboarded=True))
 
+    def _refresh_offer(self) -> None:
+        """The first-run guide names the better model this computer's GPU could run, while that
+        model is not downloaded. Never after the guide: the Models tab marks it from then on."""
+        self._offer_due = False
+        better = models.upgrade(self.root, self.settings.recognizer) if self.window.onboarding else None
+        self.window.show_offer(better)
+
+    def get_offered_model(self) -> None:
+        if self.window.offered_model:
+            self.edit_settings(download=self.window.offered_model)
+
     def _languages_chosen(self, codes: list) -> None:
         """Languages ticked in the first-run guide apply at once."""
         if not codes or self.session.state in (State.RECORDING, State.PROCESSING):
@@ -1319,26 +1335,35 @@ class TrayApplication(QObject):
         self._show_history()
         self.set_status("Transcript cleared.")
 
-    def edit_settings(self) -> None:
+    def edit_settings(self, _checked: bool = False, *, download: str | None = None) -> None:
+        """Open Settings. `download` opens it on the Models tab, fetching that model."""
         if self._settings_open or self.session.state in (State.RECORDING, State.PROCESSING):
             return
         self._settings_open = True
         opened_with = self.settings.recognizer
         try:
-            dialog = SettingsDialog(self.settings, self.window, self.root)
+            dialog = (SettingsDialog(self.settings, self.window, self.root, download=download) if download
+                      else SettingsDialog(self.settings, self.window, self.root))
             accepted = dialog.exec()
         finally:
             self._settings_open = False
         self._refresh_models()  # downloads or removals may have happened in the dialog
+        self._offer_due = True
         self._update_history_controls()
         if not accepted or dialog.result_settings is None:
             return
         wanted = getattr(dialog, "start_with_windows", None)
-        if isinstance(wanted, bool) and wanted != system.autostart_enabled():
+        if isinstance(wanted, bool) and wanted != system.autostart_enabled(self.root):
             try:
                 system.set_autostart(wanted, system.autostart_command(self.root))
             except OSError as exc:
                 QMessageBox.warning(self.window, "Start with Windows", f"Could not change it: {exc}")
+        wanted = getattr(dialog, "in_start_menu", None)
+        if isinstance(wanted, bool) and wanted != system.start_menu_enabled(self.root):
+            try:
+                system.set_start_menu(wanted, self.root)
+            except OSError as exc:
+                QMessageBox.warning(self.window, "Start menu", f"Could not change it: {exc}")
         chosen = dialog.result_settings
         picked = chosen.recognizer != opened_with
         if not picked:
@@ -1377,6 +1402,7 @@ class TrayApplication(QObject):
             theme.use(self.palette)
             self.application.setStyleSheet(stylesheet(self.palette))
         self.window.apply_settings(new)
+        self._offer_due = True
         self.indicator.position = new.overlay
         self.history.configure(new.history_size, self._history_path(new),
                                stale_path=self._history_path_for(self.root))
