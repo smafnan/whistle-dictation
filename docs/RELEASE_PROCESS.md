@@ -16,10 +16,13 @@ models do not belong in a commit.
    The build bundles three models: Cactus Whistle (17 MB), Cohere Transcribe 2 Nano
    (0.53 GB) and Parakeet TDT 0.6B v3 (0.67 GB). CPU Whisper large-v3-turbo
    (1.62 GB) is not bundled; users download it and every other model on the
-   Models tab of Settings. The executable takes its icon from
+   Models tab of Settings. Cohere Transcribe 2 (2.35 GB) is not bundled either: a
+   new copy fetches it by itself on its first start, on a PC that is sure to run
+   it. The executable takes its icon from
    `assets/whistle.ico`; if the icon drawing changed, run `scripts/make_icon.py`
    before building.
-5. Run the packaged smoke and doctor, then assemble the ZIP with
+5. Run the packaged smoke and doctor (the smoke must start no download and write
+   no `data/model-download.json`), then assemble the ZIP with
    `scripts/PackageRelease.ps1`. Packaging excludes mutable `data/` and every
    model other than the three bundled ones (models added with
    `Build.ps1 -LocalModels` or downloaded into the build folder), and generates

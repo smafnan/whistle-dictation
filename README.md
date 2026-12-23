@@ -15,7 +15,7 @@ Whisper large-v3-turbo runs on an Intel GPU or on the CPU, and Parakeet (several
 times faster on a CPU), Whisper small (which can translate) and the compact Cactus
 Whistle model are available in Settings.
 
-**Version 0.8.0 · Experimental · Windows AMD64**
+**Version 0.8.1 · Experimental · Windows AMD64**
 
 [Download Windows release](https://github.com/smafnan/whistle/releases/latest)
 · [User guide](docs/USER_GUIDE.md)
@@ -68,8 +68,19 @@ is no longer bundled, so that the ZIP stays under GitHub's 2 GiB limit for a
 release file. Setup, for a source installation, downloads Whisper Turbo, Parakeet
 and the GPU models your computer can run: Cohere Transcribe 2 Nano with a GPU that
 has a Vulkan driver, and the Intel-GPU Whisper model (about 0.83 GB) with an Intel
-GPU. Every other model, including the full Cohere Transcribe 2 (about 2.35 GB),
-downloads from **Settings → Models**.
+GPU. Every other model downloads from **Settings → Models**.
+
+The most accurate model, the full Cohere Transcribe 2 (about 2.35 GB), is too large
+for the release file, so a new copy fetches it by itself. On its first start, when
+this PC has a graphics processor whose driver reports enough memory for the model
+(its size plus 20 %) and the disk has room, Whistle downloads it from Hugging Face
+in the background, without asking. You dictate with the bundled model meanwhile.
+The first-run guide, the line under the status, the tray menu and **Settings →
+Models** show how far it is, and each has a button that stops it. When the file
+has passed its checksum and no dictation is running, Whistle starts using it; if
+it cannot start on this PC, the model before comes back. This is the only time
+Whistle goes online without a click; *Privacy and local storage* says when it
+does not happen.
 
 On first start the app uses the first of these that is installed and can run:
 Cohere Transcribe 2, Nano, the Intel-GPU Whisper model, Whisper Turbo on the CPU,
@@ -77,7 +88,9 @@ then Parakeet. A fresh portable copy therefore starts on Nano when the PC has a
 GPU with a Vulkan driver that fits it, otherwise on Parakeet. If the GPU model it
 picks cannot start, it loads the next installed model further down that order,
 tells you and keeps that one. When the GPU could run a better model that is not
-downloaded, the first-run guide offers it with a download button. A model
+downloaded and is not being fetched already, the first-run guide offers it with a
+download button; the model is then fetched in the background and used when it is
+there. A model
 downloaded later is chosen with **Use this model** in **Settings → Models**, or in
 the **Speech model** list in **Settings → General**, and is used after **Save**.
 Live text while you speak, meeting captions and model fine-tuning remain future work.
@@ -153,6 +166,18 @@ configured for offline operation and publisher telemetry is disabled. Recordings
 recent dictations are kept in memory only, never written to disk. History text is
 saved to `data/history.json` only if you turn that on.
 
+Model files come from Hugging Face. A download starts when you click **Download**,
+when you run setup, and once by itself: on the first start of a new copy, for
+Cohere Transcribe 2, as described under *What it does*. Hugging Face then sees what any
+download shows: your IP address, the file that is asked for, and the versions of the
+download library and of Python. No account, audio, text or usage data is sent. The download that
+starts by itself does not happen on a PC that is not sure to run the model, in a
+copy that already has settings (an update keeps the model you use), after you
+stopped it, after you chose a model yourself, or after it failed on three starts.
+Whistle cannot tell a metered connection from another one: stop the download if
+2.35 GB matters on yours. A download that was interrupted goes on from where it
+was.
+
 Everything that could send data or act on other applications is off by default.
 With AI clean-up on, transcript text (never audio) goes to the server you choose;
 the default is Ollama on this computer. API keys are read from an environment
@@ -193,9 +218,10 @@ before copying after partial delivery.
 
 The initial build passed **156 automated tests and 19 subtests**, native model
 diagnostics, synthetic speech recognition, and source/portable startup checks.
-Version 0.8.0 passes **732 automated tests and 19 subtests** from source, and a
+Version 0.8.1 passes **759 automated tests and 19 subtests** from source, and a
 packaged copy built from it passed the doctor and the offscreen start test in
-each of the four designs. The release ZIP of version 0.6.0 was unpacked into an
+each of the four designs, downloaded Cohere Transcribe 2 with its own downloader
+and loaded it. The release ZIP of version 0.6.0 was unpacked into an
 empty folder and checked there: the doctor, the offscreen start test, a model
 download and the transcription of a recorded clip all passed. Measurements and what has not been checked by hand are listed in the
 [changelog](CHANGELOG.md): physical key presses, a live microphone, and typing and

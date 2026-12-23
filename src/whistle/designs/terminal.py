@@ -579,6 +579,8 @@ class Sign(Scene):
         if not beside and languages and room >= 110:
             face = kit.font(T, 13, 500)
             words = f"{languages}, {model}" if model else languages
+            if facts.fetch and kit.advance(words, face) > room:
+                words = facts.fetch  # little room: a model on its way is said before the languages are
             kit.text(painter, x + title_width + 18, upper, kit.elide(words, face, room), face, SOFT)
 
     def _below(self, painter: QPainter, frame: _Frame, facts: Facts) -> None:

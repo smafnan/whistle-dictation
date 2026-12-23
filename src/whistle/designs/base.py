@@ -45,9 +45,12 @@ def aside(state: str, facts: Facts) -> str:
 
 
 def line(facts: Facts) -> tuple[str, str]:
-    """The languages and the speech model, apart. The model is "" while the app's sentence names it."""
+    """The languages and the speech model, apart. The model is "" while the app's sentence names
+    it. A model that is on its way is said in the model's place: that is the news."""
     languages, _, model = facts.line.partition("   ·   ")
     model = model.strip()
+    if facts.fetch:
+        return languages.strip(), facts.fetch
     return languages.strip(), "" if model and model in facts.status else model
 
 
@@ -61,6 +64,7 @@ class Facts:
     hint: str = ""                    # what letting go, a double tap and Escape do
     status: str = ""                  # the app's sentence about now
     line: str = ""                    # languages and speech model
+    fetch: str = ""                   # a model that is being downloaded, and how far: "" when none is
     last: str = ""                    # the last dictation, "" when there is none
     last_words: int = 0               # how many words it has, counted before it was shortened for the page
     copied: bool = False              # it was put on the clipboard for the user to paste, not written

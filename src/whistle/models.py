@@ -7,6 +7,7 @@ touches the network.
 """
 from __future__ import annotations
 
+import json
 import multiprocessing
 import multiprocessing.connection
 import os
@@ -179,16 +180,34 @@ def verify(root: Path, model_id: str) -> Path:
     return directory
 
 
+def _beyond_260(path: Path) -> str:
+    """The path in the form Windows accepts beyond 260 characters. A partial download has a name
+    of about 110 characters, three folders below the model's: in an app folder with a long path it
+    could not be measured or deleted otherwise."""
+    text = os.path.abspath(path)
+    if os.name != "nt" or text.startswith("\\\\?\\"):
+        return text
+    return "\\\\?\\UNC\\" + text[2:] if text.startswith("\\\\") else "\\\\?\\" + text
+
+
 def downloaded_bytes(root: Path, model_id: str) -> int:
     """Bytes written so far, including partial downloads, for a progress display."""
     directory = model_directory(root, model_id)
     if not directory.is_dir() or not get(model_id).files:
         return 0
-    return sum(path.stat().st_size for path in directory.rglob("*") if path.is_file())
+    total = 0
+    for folder, _folders, names in os.walk(_beyond_260(directory)):
+        for name in names:
+            try:
+                total += os.stat(os.path.join(folder, name)).st_size
+            except OSError:
+                pass  # gone a moment ago: a partial file that became the model's file
+    return total
 
 
 def download(root: Path, model_id: str) -> dict:
-    """Fetch only the pinned files during an explicit setup or download request."""
+    """Fetch only the pinned files: during setup, when the user asks for a model, or for the one
+    model a new copy fetches by itself (AUTOMATIC)."""
     spec = get(model_id)
     if spec.engine == "whistle":
         from .runtime import download_runtime
@@ -197,19 +216,40 @@ def download(root: Path, model_id: str) -> dict:
     previous_offline = os.environ.pop("HF_HUB_OFFLINE", None)
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
     os.environ["DO_NOT_TRACK"] = "1"
+    # Plain HTTPS, not the hub's Xet transport: a download that was stopped goes on from the bytes
+    # that are here (Xet starts the file again), and nothing is cached outside the app's folder.
+    os.environ["HF_HUB_DISABLE_XET"] = "1"
+    import huggingface_hub
     from huggingface_hub import snapshot_download
+
+    huggingface_hub.constants.HF_HUB_DISABLE_XET = True  # read from the environment at import only
 
     directory = model_directory(root, model_id)
     directory.mkdir(parents=True, exist_ok=True)
     try:
+        # token=False: the models are public, so an account the user is signed in to is never sent.
         snapshot_download(repo_id=spec.repository, revision=spec.revision, local_dir=str(directory),
-                          allow_patterns=[item.name for item in spec.files], max_workers=2)
+                          allow_patterns=[item.name for item in spec.files], max_workers=2, token=False)
     finally:
         if previous_offline is not None:
             os.environ["HF_HUB_OFFLINE"] = previous_offline
-    verify(root, model_id)
+    try:
+        verify(root, model_id)
+    except RuntimeError:
+        _drop_wrong_files(directory, spec)
+        raise
     return {"model": model_id, "repository": spec.repository, "revision": spec.revision,
             "directory": str(directory)}
+
+
+def _drop_wrong_files(directory: Path, spec) -> None:
+    """A download ended with wrong bytes: remove those files and what the hub library noted
+    about them, so that the next download fetches them again instead of keeping them."""
+    for item in spec.files:
+        path = directory / item.name
+        if path.is_file() and (path.stat().st_size != item.size or sha256(path) != item.sha256):
+            path.unlink()
+            (directory / ".cache" / "huggingface" / "download" / f"{item.name}.metadata").unlink(missing_ok=True)
 
 
 def remove(root: Path, model_id: str) -> None:
@@ -219,7 +259,7 @@ def remove(root: Path, model_id: str) -> None:
         raise RuntimeError(f"{spec.label} cannot be removed from the app.")
     directory = model_directory(root, model_id)
     if directory.is_dir():
-        shutil.rmtree(directory)
+        shutil.rmtree(_beyond_260(directory))
 
 
 def load(root: Path, model_id: str):
@@ -361,7 +401,70 @@ def usable(model_id: str) -> bool:
     return bool(gpus(spec.engine))
 
 
+def surely_usable(model_id: str) -> bool:
+    """usable(), and for a GGUF model the graphics memory is known to be enough. A driver that
+    does not say how much memory it has is good enough for a download the user asks for, not for
+    one the app starts by itself."""
+    spec = get(model_id)
+    if not usable(model_id):
+        return False
+    if spec.engine != "gguf":
+        return True
+    from .transcribecpp import HEADROOM
+
+    need = int(spec.size_bytes * HEADROOM)
+    return any(memory >= need for _name, memory in gpus("gguf"))
+
+
 PREFERENCE = ("cohere", "cohere_nano", "turbo_gpu", "turbo", "parakeet", "whisper_small", "parakeet_en", "whistle")
+
+# The model a new copy downloads by itself on its first start, when this computer can surely run
+# it: it is too large for the release ZIP. What became of that download is kept in its own small
+# file, not in the settings, so that an older version can still read the settings.
+AUTOMATIC = "cohere"
+AUTOMATIC_TRIES = 3  # starts of the app on which that download may fail before it is given up
+DOWNLOAD_STATES = ("pending",     # fetch the model and start using it
+                   "stopped",     # the user stopped the download: the app never starts it again
+                   "chosen",      # the user chose a model themselves: nothing more is done for them
+                   "done",        # the model is here and was put to use: nothing left to do
+                   "failed",      # it failed on AUTOMATIC_TRIES starts: the app stops trying
+                   "unsuitable")  # this computer cannot run the model
+
+
+def _download_state_path(root: Path) -> Path:
+    return root / "data" / "model-download.json"
+
+
+def _saved_download(root: Path) -> dict:
+    try:
+        saved = json.loads(_download_state_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return saved if isinstance(saved, dict) and saved.get("model") == AUTOMATIC else {}
+
+
+def download_state(root: Path) -> str | None:
+    """What became of the download a new copy starts by itself (DOWNLOAD_STATES). None for a copy
+    that never had one, such as a copy that was first started by an older version."""
+    state = _saved_download(root).get("state")
+    return state if state in DOWNLOAD_STATES else None
+
+
+def download_failures(root: Path) -> int:
+    """On how many starts that download has failed so far."""
+    failures = _saved_download(root).get("failures")
+    return failures if isinstance(failures, int) and not isinstance(failures, bool) and failures > 0 else 0
+
+
+def set_download_state(root: Path, state: str, failures: int = 0) -> None:
+    if state not in DOWNLOAD_STATES:
+        raise ValueError(state)
+    path = _download_state_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_suffix(".json.partial")
+    saved = {"model": AUTOMATIC, "state": state, "failures": failures}
+    partial.write_text(json.dumps(saved, indent=2) + "\n", encoding="utf-8")
+    os.replace(partial, path)
 
 
 def recommended(root: Path) -> str:

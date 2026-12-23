@@ -4,6 +4,109 @@ Changes to Whistle are recorded here; until 0.6.0 the app was called Whistle
 Dictation, and the entries of those versions keep that name. Versions follow semantic
 versioning; the 0.x series is an early release while desktop compatibility is evaluated.
 
+## [0.8.1] — 2026-12-23
+
+A new copy gets the most accurate model by itself. Cohere Transcribe 2 (2.35 GB)
+is too large for the release ZIP, so the app fetches it on its first start, on a
+PC that is sure to run it, and starts using it when it is there. **This is the
+first time the app goes online without a click**; the entry says exactly when it
+does and how to stop it.
+
+### Added
+
+- **Cohere Transcribe 2 comes by itself.** On the first start of a copy that has
+  no settings yet, when the graphics driver of the PC reports enough memory for
+  the model (its size plus 20 %, about 2.8 GB) and the disk has room for it and
+  1 GB to spare, the app downloads the model from Hugging Face in the background,
+  without asking. Dictation works meanwhile with the bundled model. When the file
+  has passed its checksum and no dictation is running, the app starts using it
+  and says so. A model that cannot start on the PC gives way to the one before,
+  which is then kept.
+- **Progress, and a way to stop, in four places**: the first-run guide (**Stop**),
+  the line under the status in every design ("37 % of Cohere Transcribe 2
+  downloaded"), the tray menu (**Stop the download**) and **Settings → Models**
+  (**Cancel**). With the window closed, a tray message says that the download has
+  started.
+- **When it does not happen**: on a PC without a suitable graphics processor, with
+  one that is too small, or with a driver that does not say how much memory it
+  has; in a copy that already has settings, so an update keeps the model in use;
+  after the download was stopped; after the user chose a model; after three starts
+  on which it failed; and in the offscreen start test.
+- **Partly downloaded** models on the Models tab: **Continue download** goes on
+  from where the download was, and **Remove** deletes the partial files.
+- `data/model-download.json` records what became of the first download. It is a
+  file of its own, so `data/settings.json` has no new field and older versions
+  can still read it.
+
+### Changed
+
+- The **Download…** button of the first-run guide fetches the model in the
+  background and the app uses it when it is there. Before, the button opened
+  Settings, and the model had to be saved there.
+- A download goes on when Settings is closed. Before, closing Settings asked
+  whether to cancel it. Quitting the app ends a download; the next one goes on
+  from the bytes that are there.
+- Downloads use plain HTTPS instead of the hub library's Xet transport. With Xet a
+  download that was stopped started its file again from zero, and a cache was kept
+  in the user's profile folder; now the partial file is continued and everything
+  stays in the app's folder. A Hugging Face account token stored on the computer
+  is no longer sent: the models are public.
+- A download whose bytes fail the checksum has those files removed, so that the
+  next download fetches them again. Before, they stayed and **Download** kept them.
+- While a model is downloaded, the sentence at the foot of the window reads
+  "Voice and text stay on this computer." instead of "Nothing leaves this
+  computer.".
+
+### Fixed
+
+- Download progress stayed at 0 % when the app's folder had a long path: the
+  partial file has a name of about 110 characters, and beyond 260 characters
+  Windows refused to give its size. Such a partial download could not be removed
+  either.
+
+### Checked on the development laptop
+
+- **759 automated tests and 19 subtests pass** from source, and Ruff is clean. No test can reach the real
+  downloader: a stand-in that fails takes its place in every test.
+- The real download process, driven by the app's controller in a scratch folder
+  with a stand-in for the speech engine, in the environment the app sets up
+  (`HF_HUB_OFFLINE=1`): it started by itself, showed its progress, ended when the
+  app quit, went on from the same bytes at the next start (52 MB to 84 MB), ended
+  for good after **Stop**, and was not started again.
+- The same harness to the end: after a quit the download went on, finished and
+  passed its SHA256; the controller switched to Cohere Transcribe 2, saved it and
+  restarted the engine, and the next start had nothing left to do. To save
+  traffic the middle of the file was copied from a verified local copy, after the
+  42 MB that had been downloaded were found equal to it; the last 150 MB came
+  over the resumed connection.
+- The downloader on its own: stopped at 220 MB, a second run reached 294 MB after
+  12 seconds. With Xet, 89 MB fell back to 18 MB.
+- The home page and the first-run guide of the four designs with a download in
+  progress, rendered through the real widgets at 820×600 and 980×720 and looked
+  at; the percentage was changed on an open window in each design and moved.
+- A packaged copy built from this source into a scratch folder: the doctor and
+  the offscreen start test passed, the start test in each of the four designs,
+  and the start test started no download and wrote no
+  `data/model-download.json`. Its own `--download cohere`, the command
+  the app runs, was stopped after 30 seconds at 262 MB and run again: it finished
+  the 2.35 GB with exit code 0, and the doctor then picked Cohere Transcribe 2 and
+  loaded it on the Intel Arc 140V in 5.7 s.
+
+### Not checked
+
+- The windowed first start of a packaged copy with the download running from
+  start to finish in one piece: the window, the tray menu and the switch were
+  driven through the controller offscreen, and the packaged program's download
+  and the loading of the downloaded model were run from the command line.
+- A PC other than the development laptop (Intel Arc 140V, 16 GB): the rule is the
+  memory the driver reports, nothing else. On a weak graphics processor with
+  enough memory the larger model may answer more slowly than Nano; **Settings →
+  Models** goes back.
+- A metered connection. The app cannot tell one from another; the download is
+  2.35 GB.
+- A first start without a connection, on a real PC: tested with a stand-in for the
+  download process only.
+
 ## [0.8.0] — 2026-12-23
 
 Four designs to choose from. A design is a whole look: the window, the floating

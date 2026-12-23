@@ -4,6 +4,73 @@ The app is called Whistle; until 0.6.0 it was called Whistle Dictation. In the
 sections below, "the Whistle model", "the Whistle recognizer" and "Whistle
 weights" mean Cactus Whistle, the 17 MB speech model the app took its name from.
 
+## The model a new copy fetches by itself (0.8.1) — 23 December 2026
+
+**Why.** The most accurate model, Cohere Transcribe 2 (2.35 GB), does not fit the
+release ZIP beside the other files (GitHub's 2 GiB limit). A new copy therefore
+starts on a bundled model and fetches `models.AUTOMATIC` (`cohere`) in the
+background. It is the only network request the app makes without a click.
+
+**The gate** (`TrayApplication._begin_automatic`, once per start, after the speech
+engine is ready and `models.gpus_known()`):
+
+| Condition | Result |
+| --- | --- |
+| The copy had a settings file at its first start, or the controller was built without `automatic_download` (`--smoke-test`, the unit tests) | No state file is ever written: nothing happens |
+| No GGUF model failed to load in this run, and `models.surely_usable` (a GPU whose driver *reports* at least size × 1.2 of memory; unknown memory is not enough here, as it is for a download the user asks for) | Download |
+| Otherwise | State `unsuitable`; never asked again |
+| The disk has less free space than the missing bytes plus 1 GB | Counts as a failed start |
+
+**State.** `data/model-download.json` holds `{"model", "state", "failures"}`,
+written through a `.partial` file. It is not in `settings.json`, whose loader
+rejects unknown fields: a settings file with a new field could no longer be read
+by 0.8.0. States: `pending` (fetch and use), `stopped` (the user stopped it),
+`chosen` (the user chose a model), `done`, `failed` (`AUTOMATIC_TRIES` = 3 failed
+starts) and `unsuitable`. Only `pending` ever starts a download, so Stop and the
+user's own choice end it for good, and a copy first started by an older version
+has no file and gets none.
+
+**One downloader.** `ui.ModelFetch` runs the app's own `--download <id>` in a child
+process (`QProcess`), one at a time. The controller owns it for the whole run and
+hands it to `SettingsDialog`, so the Models tab shows and cancels the same
+download and closing Settings does not end it; `shutdown()` kills it. A
+`ModelsPanel` built without one (tests) makes its own. The panel's Cancel, the
+guide's Stop and the tray's *Stop the download* all call `ModelFetch.stop()`,
+which emits `stopped`; quitting calls `close()`, which emits nothing, so the state
+stays `pending` and the next start goes on.
+
+**Plain HTTPS.** `models.download` sets `HF_HUB_DISABLE_XET=1` and passes
+`token=False`. With the hub library's Xet transport a killed download started the
+file again from zero (measured: 89 MB fell back to 18 MB) and a chunk cache was
+kept in the user's profile; over HTTPS the partial file under
+`models/<folder>/.cache/` is continued (measured: 220 MB went on to 294 MB) and no
+stored account token is sent. A download whose bytes fail the checksum has those
+files removed (`_drop_wrong_files`), so the next one fetches them again.
+
+**The switch** (`_use_fetched`, from `tick()`). Only when the session is `READY`,
+nothing is queued, no dialog is open and the side runner is idle. The model
+becomes the app's own pick again (`automatic_model=True`, saved with
+`_save_model_choice`, which writes nothing else), the engine is restarted, and a
+model that cannot load goes through `_fall_back` to the best installed one below
+it, exactly as on a first start. The user's own choice (`_user_chose_model`, from
+Settings and from Compare models) clears the pending switch.
+
+**Showing it.** `MainWindow.show_fetch(model, percent)` feeds the guide's line
+(with *Stop*), the line under the status in Sand, and `Facts.fetch` for the three
+scenes, where `base.line` puts it in the model's place; the number comes first
+("37 % of Cohere Transcribe 2 downloaded") so that a narrow window cuts the tail,
+not the number. While a download runs the privacy sentence reads "Voice and text
+stay on this computer." instead of "Nothing leaves this computer.". The tray menu
+has two entries that are visible only then. Progress is read from the disk once a
+second.
+
+**Failure.** One status sentence, no dialog; the reason is shown on the Models tab
+when the user tries there. Not checked: a metered connection (the app has no way
+to know), and the windowed first start of a packaged copy with the download in
+one piece. The controller was run offscreen with the real download process to the
+finished, verified model and the switch, and a packaged build downloaded the model
+from its command line and loaded it; the changelog has the details.
+
 ## Four designs (0.8.0) — 23 December 2026
 
 **One window, four looks.** There is still one `MainWindow`, one overlay
@@ -205,11 +272,13 @@ that model needs a GPU, ranks above the model in use and is not downloaded;
 otherwise None. While the first-run guide is open, the controller shows it as one
 line (for example "Cohere Transcribe 2 is the most accurate model this PC can
 run.") with a button such as *Download 2.4 GB…*. In the guide the line takes the
-place of the quick-check button, which the top of the window has as well. The button opens
-Settings on the Models tab (`SettingsDialog(download=…)`) and starts the
-download; when it finishes the model is selected, and Save starts using it. The
-controller works the offer out again after Settings closes and after settings
-change, and never shows it once the guide is done.
+place of the quick-check button, which the top of the window has as well. Since
+0.8.1 the button starts the download in the controller's own downloader and the
+model is used when it is there (before, it opened Settings on the Models tab);
+while a download runs, the line shows its progress and the button reads *Stop*.
+The offer is not shown for the model the app is about to fetch by itself. The
+controller works the offer out again after Settings closes, after settings change
+and after a download ends, and never shows it once the guide is done.
 
 **GPU questions in the background.** `__main__.main` starts a thread that calls
 `models.warm_gpus`, which asks both GPU questions (GGUF and OpenVINO) once per
@@ -418,7 +487,7 @@ New modules and the boundaries they keep:
 
 | Module | Role |
 | --- | --- |
-| `models.py` | Catalog of five offline models; pinned revision and SHA256 per file; download, verify, remove, load. `engine.load_recognizer` delegates here. |
+| `models.py` | Catalog of the offline models; pinned revision and SHA256 per file; download, verify, remove, load; what this computer's GPU can run; the model a new copy fetches by itself and the state of that download. `engine.load_recognizer` delegates here. |
 | `vad.py` | Silero VAD from faster-whisper; `FilteredRecognizer` wraps Whistle so every model decodes voiced audio only. |
 | `sidecar.py` | `SideRunner` runs recordings through other models in short-lived `EngineService` workers, one model at a time; used by re-transcription and the voice check, never touching the dictation worker or session. |
 | `history.py` | Recent dictations; audio in memory under a 96 MB budget; optional text-only `data/history.json`. |

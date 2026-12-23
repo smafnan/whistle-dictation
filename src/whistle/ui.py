@@ -9,7 +9,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QProcess, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QProcess, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGraphicsOpacityEffect, QGridLayout,
@@ -511,6 +511,8 @@ class MainWindow(QMainWindow):
     languages_chosen = Signal(list)  # language codes ticked in the first-run guide
 
     LAST_EMPTY = "Your latest dictation appears here."
+    LOCAL = "Nothing leaves this computer."
+    STAYS = "Voice and text stay on this computer."  # while a model is fetched from the internet
     # What the first-run guide says about a model this computer's GPU could run, after its name.
     OFFERS = {"cohere": "is the most accurate model this PC can run",
               "cohere_nano": "is the fastest model this PC can run",
@@ -603,7 +605,7 @@ class MainWindow(QMainWindow):
         page = "history" if self.pages.currentIndex() != 0 else "guide" if self._onboarding else "home"
         return Facts(
             verb=self.hint_before.text(), key=self.keycap.text(), tail=self.hint_after.text(),
-            hint=self.subtitle.text(), status=self.status.text(), line=self.shortcut.text(),
+            hint=self.subtitle.text(), status=self.status.text(), line=self._line, fetch=self._fetch_words(),
             last="" if last == self.LAST_EMPTY else last, last_words=self._last_words, copied=self.copied,
             figures=tuple((value.text(), value.caption) for value in self.stat_values.values()),
             privacy_title=self.privacy_title.text().lstrip("● "), privacy=self.privacy.text(),
@@ -830,6 +832,8 @@ class MainWindow(QMainWindow):
         self.status.setObjectName("heading")
         self.status.setWordWrap(True)
         self.shortcut = OneLine("muted")
+        self._line = ""  # the languages and the model in use (apply_settings)
+        self._local = True  # no online AI service is set up
         words.addWidget(self.status)
         words.addWidget(self.shortcut)
         now.addLayout(words, 1)
@@ -881,7 +885,7 @@ class MainWindow(QMainWindow):
         foot.setSpacing(8)
         self.privacy_title = QLabel("● On this PC")
         self.privacy_title.setObjectName("success")
-        self.privacy = QLabel("Nothing leaves this computer.")
+        self.privacy = QLabel(self.LOCAL)
         self.privacy.setObjectName("faint")
         for label in (self.privacy_title, self.privacy):
             label.setTextFormat(Qt.TextFormat.PlainText)
@@ -973,6 +977,8 @@ class MainWindow(QMainWindow):
         offer_row.addWidget(self.offer_text, 1)
         offer_row.addWidget(self.offer_button, 0, Qt.AlignmentFlag.AlignVCenter)
         self.offered_model: str | None = None
+        self.fetching: str | None = None  # the model being downloaded now (show_fetch)
+        self._fetch_percent = 0
         self.offer.setVisible(False)
         buttons = QHBoxLayout()
         buttons.setSpacing(10)
@@ -999,18 +1005,58 @@ class MainWindow(QMainWindow):
     def show_offer(self, model_id: str | None) -> None:
         """Offer the better model this computer could run, in the first-run guide; None takes it away."""
         self.offered_model = model_id
+        self._say_offer()
+
+    def show_fetch(self, model_id: str | None, percent: int = 0) -> None:
+        """A model is being downloaded: say so, with how far it is, in the first-run guide (where
+        the button stops it) and beside the model in use on every page. None when it has ended."""
+        if (model_id, percent) == (self.fetching, self._fetch_percent):
+            return
+        self.fetching, self._fetch_percent = model_id, percent
+        self._say_offer()
+        self._say_line()
+        self.refresh()
+
+    def _say_offer(self) -> None:
+        """The one line of the first-run guide about a better model: its download, or the offer."""
+        model_id = self.fetching or self.offered_model
         if model_id:
             spec = models.get(model_id)
             name = spec.label.split(" · ")[0]
-            self.offer_text.setText(f"{name} {self.OFFERS.get(model_id, 'runs on the graphics processor of this PC')}.")
             self.offer.setToolTip(f"{spec.summary} {spec.languages}.")
-            self.offer_button.setText(f"Download {spec.size_mb / 1000:.1f} GB…")
-        self.offer.setVisible(bool(model_id))
-        self._fit_guide()
+            if self.fetching:
+                self.offer_text.setText(f"Downloading {name}: {self._fetch_percent} % of "
+                                        f"{spec.size_mb / 1000:.1f} GB. Dictation works meanwhile.")
+                self.offer_button.setText("Stop")
+            else:
+                self.offer_text.setText(
+                    f"{name} {self.OFFERS.get(model_id, 'runs on the graphics processor of this PC')}.")
+                self.offer_button.setText(f"Download {spec.size_mb / 1000:.1f} GB…")
+        if self.offer.isHidden() == bool(model_id):
+            self.offer.setVisible(bool(model_id))
+            self._fit_guide()
+
+    def _fetch_words(self) -> str:
+        """A model that is on its way, and how far it is; "" when none is. The number comes
+        first: it is what stays when a narrow window cuts the line short."""
+        if not self.fetching:
+            return ""
+        name = models.get(self.fetching).label.split(" · ")[0]
+        return f"{self._fetch_percent} % of {name} downloaded"
+
+    def _say_line(self) -> None:
+        """The languages and the model in use; a model that is on its way takes the place of the
+        model in use. While one is, the sentence about what leaves this computer says exactly
+        what stays."""
+        fetch = self._fetch_words()
+        separator = "   ·   "
+        self.shortcut.setText(self._line.partition(separator)[0] + separator + fetch if fetch else self._line)
+        if self._local:
+            self.privacy.setText(self.STAYS if fetch else self.LOCAL)
 
     def _fit_guide(self) -> None:
         """The guide fits the default window without scrolling, with the offer as well."""
-        self.welcome_check.setVisible(self.offered_model is None)
+        self.welcome_check.setVisible(not (self.offered_model or self.fetching))
 
     def set_onboarding(self, active: bool) -> None:
         """Show the first-run guide in place of the key and the figures, or put those back."""
@@ -1121,12 +1167,13 @@ class MainWindow(QMainWindow):
         }[mode])
         spoken = settings.spoken_languages if settings.language is None else [settings.language]
         languages = " + ".join(LANGUAGE_NAMES.get(code, code) for code in spoken)
-        self.shortcut.setText(f"{languages}   ·   {models.get(settings.recognizer).label}")
-        local = settings.ai_cleanup == "off" or self._is_local(settings.ai_base_url)
+        self._line = f"{languages}   ·   {models.get(settings.recognizer).label}"
+        local = self._local = settings.ai_cleanup == "off" or self._is_local(settings.ai_base_url)
         self.privacy_title.setText("● On this PC" if local else "● AI clean-up is online")
         _restyle(self.privacy_title, "success" if local else "warning")
-        self.privacy.setText("Nothing leaves this computer." if local
-                             else "Transcript text, never audio, is sent to your AI service.")
+        if not local:
+            self.privacy.setText("Transcript text, never audio, is sent to your AI service.")
+        self._say_line()
         self._follow_theme()
         self._arrange()  # another key or sentence: the clearing follows the words
         self.refresh()
@@ -1473,20 +1520,92 @@ def download_command(root: Path, model_id: str) -> tuple[str, list[str]]:
     return sys.executable, ["-m", "whistle", "--root", str(root), "--download", model_id]
 
 
+class ModelFetch(QObject):
+    """One model download at a time, in a child process that runs this app's own downloader.
+
+    The controller owns one for the whole run: its download goes on while Settings is closed,
+    and the Models tab shows that download instead of starting a second one into the same
+    folder. A Models tab that is given none makes its own."""
+
+    finished = Signal(str, bool, str)  # the model, whether it is installed now, what went wrong
+    stopped = Signal(str)              # the model whose download the user stopped
+
+    def __init__(self, root: Path, parent=None):
+        super().__init__(parent)
+        self.root = root
+        self.model: str | None = None
+        self._process = None
+
+    def start(self, model_id: str) -> bool:
+        """Start fetching `model_id`; False while another download runs."""
+        if self.model is not None:
+            return False
+        program, arguments = download_command(self.root, model_id)
+        process = QProcess(self)
+        process.finished.connect(lambda code, _status, process=process: self._finished(process, code))
+        self._process, self.model = process, model_id
+        process.start(program, arguments)
+        return True
+
+    def percent(self) -> int:
+        """How much of the running download is on disk; never 100 before it is verified."""
+        if self.model is None:
+            return 0
+        total = max(1, models.get(self.model).size_bytes)
+        return min(99, int(100 * models.downloaded_bytes(self.root, self.model) / total))
+
+    def stop(self) -> None:
+        """The user stops the download. What is on disk stays, and a later download goes on from it."""
+        model_id = self._end()
+        if model_id:
+            self.stopped.emit(model_id)
+
+    def close(self) -> None:
+        """The app quits: end the child process and tell nobody."""
+        self._end()
+
+    def _end(self) -> str | None:
+        process, self._process = self._process, None
+        model_id, self.model = self.model, None
+        if process is not None:
+            process.finished.disconnect()
+            process.kill()
+            process.waitForFinished(3000)
+            process.deleteLater()
+        return model_id
+
+    def _finished(self, process, code: int) -> None:
+        if process is not self._process:
+            return  # ended by stop() or close() a moment ago
+        model_id = self.model
+        try:
+            output = bytes(process.readAllStandardError()).decode(errors="replace")
+        except RuntimeError:  # Qt has deleted the process already: the app is closing
+            output = ""
+        self._process, self.model = None, None
+        process.deleteLater()
+        ok = code == 0 and models.installed(self.root, model_id)
+        last = output.strip().splitlines()[-1:] or ["the download did not complete"]
+        self.finished.emit(model_id, ok, "" if ok else last[0])
+
+
 class ModelsPanel(QWidget):
     """Catalog with install status, download progress, removal of unused models and a way to
-    choose one. `selected` is the model running now; `chosen` is the one Settings will save."""
+    choose one. `selected` is the model running now; `chosen` is the one Settings will save.
+    `fetch` is the app's own downloader, when there is one: its download is shown here."""
 
     use_requested = Signal(str)  # "Use this model" on a card
     changed = Signal(str)        # a download finished or a model was removed
 
-    def __init__(self, root: Path, selected: str, parent=None):
+    def __init__(self, root: Path, selected: str, parent=None, fetch: ModelFetch | None = None):
         super().__init__(parent)
         self.root = root
         self.selected = selected
         self.chosen = selected
-        self.process: QProcess | None = None
-        self.downloading: str | None = None
+        self.shared = fetch is not None  # the app's downloader: it goes on when Settings closes
+        self.fetch = fetch if fetch is not None else ModelFetch(root, self)
+        self.fetch.finished.connect(self._finished)
+        self.fetch.stopped.connect(self._stopped)
         self.rows: dict[str, dict] = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -1530,8 +1649,23 @@ class ModelsPanel(QWidget):
         self.timer.setInterval(500)
         self.timer.timeout.connect(self.refresh)
         self.refresh()
-        if not models.gpus_known():
-            self.timer.start()  # the cards learn what this computer's GPU can run as soon as it is known
+        if not models.gpus_known() or self.downloading is not None:
+            # The cards learn what this computer's GPU can run as soon as it is known, and follow
+            # a download that was already running when Settings opened.
+            self.timer.start()
+
+    @property
+    def downloading(self) -> str | None:
+        return self.fetch.model
+
+    def detach(self) -> None:
+        """Settings closes: the app's downloader stops telling this panel."""
+        self.timer.stop()
+        for signal, slot in ((self.fetch.finished, self._finished), (self.fetch.stopped, self._stopped)):
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass  # not connected any more
 
     def installed(self, model_id: str) -> bool:
         return models.installed(self.root, model_id)
@@ -1545,9 +1679,7 @@ class ModelsPanel(QWidget):
             spec = models.get(model_id)
             row["best"].setVisible(model_id == best)
             if model_id == self.downloading:
-                total = max(1, spec.size_bytes)
-                percent = min(99, int(100 * models.downloaded_bytes(self.root, model_id) / total))
-                row["status"].setText(f"Downloading… {percent}%")
+                row["status"].setText(f"Downloading… {self.fetch.percent()}%")
                 _restyle(row["status"], "")
                 row["download"].setText("Cancel")
                 row["download"].setVisible(True)
@@ -1556,9 +1688,13 @@ class ModelsPanel(QWidget):
                 row["use"].setVisible(False)
                 continue
             present = self.installed(model_id)
+            # A download that was stopped, or one that failed: it can go on, or be taken away.
+            partial = not present and bool(spec.folder) and models.downloaded_bytes(self.root, model_id) > 0
             runs_here = models.known_usable(model_id) is not False
             if not runs_here:
                 state, style = "Needs a graphics processor this PC does not have", "warning"
+            elif partial:
+                state, style = "Partly downloaded", "muted"
             elif not present:
                 state, style = "Not downloaded", "muted"
             elif model_id == self.chosen and model_id != self.selected:
@@ -1569,12 +1705,12 @@ class ModelsPanel(QWidget):
                 state, style = "Installed", "muted"
             row["status"].setText(state)
             _restyle(row["status"], style)
-            row["download"].setText("Download")
+            row["download"].setText("Continue download" if partial else "Download")
             # Show only the actions that apply; Whistle shares models/ and is never removable here.
             row["download"].setVisible(not present and runs_here)
             row["download"].setEnabled(not busy)
             row["use"].setVisible(present and runs_here and model_id != self.chosen)
-            row["remove"].setVisible(present and bool(spec.folder))
+            row["remove"].setVisible((present or partial) and bool(spec.folder))
             row["remove"].setEnabled(model_id not in (self.selected, self.chosen) and not busy)
 
     def start_download(self, model_id: str) -> None:
@@ -1584,41 +1720,31 @@ class ModelsPanel(QWidget):
         if self.downloading is not None:
             return
         self.error.setText("")
-        program, arguments = download_command(self.root, model_id)
-        process = QProcess(self)
-        process.finished.connect(lambda code, _status, model=model_id: self._finished(model, code))
-        self.process, self.downloading = process, model_id
-        process.start(program, arguments)
+        self.fetch.start(model_id)
         self.timer.start()
         self.refresh()
 
     def cancel_download(self) -> None:
-        process, self.process = self.process, None
-        model_id, self.downloading = self.downloading, None
+        self.fetch.stop()  # _stopped() says so on the panel
+
+    def _stopped(self, model_id: str) -> None:
         self.timer.stop()
-        if process is not None:
-            process.finished.disconnect()
-            process.kill()
-            process.waitForFinished(3000)
-        if model_id:
-            self.error.setText(f"{models.get(model_id).label} download cancelled; partial files stay "
-                               "until the next download or removal.")
+        self.error.setText(f"{models.get(model_id).label} download cancelled; partial files stay "
+                           "until the next download or removal.")
         self.refresh()
 
-    def _finished(self, model_id: str, code: int) -> None:
-        output = bytes(self.process.readAllStandardError()).decode(errors="replace") if self.process else ""
-        self.process, self.downloading = None, None
+    def _finished(self, model_id: str, ok: bool, problem: str) -> None:
         self.timer.stop()
-        if code != 0 or not self.installed(model_id):
-            last = output.strip().splitlines()[-1:] or ["the download did not complete"]
-            self.error.setText(f"{models.get(model_id).label}: {last[0]}")
+        if not ok:
+            self.error.setText(f"{models.get(model_id).label}: {problem}")
         self.refresh()
         self.changed.emit(model_id)
 
     def remove(self, model_id: str) -> None:
         spec = models.get(model_id)
-        answer = QMessageBox.question(self, "Remove model",
-                                      f"Delete the downloaded {spec.label} files ({spec.size_mb:,} MB)?")
+        question = (f"Delete the downloaded {spec.label} files ({spec.size_mb:,} MB)?"
+                    if self.installed(model_id) else f"Delete the partly downloaded {spec.label} files?")
+        answer = QMessageBox.question(self, "Remove model", question)
         if answer != QMessageBox.StandardButton.Yes:
             return
         try:
@@ -1656,9 +1782,11 @@ class SettingsDialog(_Dialog):
     key_captured = Signal(object)  # a virtual-key code, or None when nothing was pressed in time
     CAPTURE_SECONDS = 6.0
 
-    def __init__(self, settings: Settings, parent=None, root: Path | None = None, download: str | None = None):
+    def __init__(self, settings: Settings, parent=None, root: Path | None = None, download: str | None = None,
+                 fetch: ModelFetch | None = None):
         """`download` opens the Models tab and starts fetching that model; once it is there it is
-        selected, so that Save starts using it."""
+        selected, so that Save starts using it. `fetch` is the app's own downloader: a download it
+        runs is shown on the Models tab and goes on when Settings closes."""
         super().__init__(parent)
         if root is None:
             from .runtime import app_directory
@@ -1677,11 +1805,12 @@ class SettingsDialog(_Dialog):
         self.tabs.addTab(self._text_tab(settings), "Text")
         self.tabs.addTab(self._sound_tab(settings), "Output")
         self.tabs.addTab(self._ai_tab(settings), "AI")
-        self.models_panel = ModelsPanel(root, settings.recognizer)
+        self.models_panel = ModelsPanel(root, settings.recognizer, fetch=fetch)
         models_area, models_page = self._page()
-        models_page.addWidget(_note("Every model runs offline. Downloads are pinned to a fixed "
-                                    "version and checked before use; keep Settings open until a "
-                                    "download finishes."))
+        models_page.addWidget(_note(
+            "Every model runs offline. Downloads are pinned to a fixed version and checked before use"
+            + ("; a download goes on when you close Settings." if fetch is not None
+               else "; keep Settings open until a download finishes.")))
         models_page.addWidget(self.models_panel)
         models_page.addStretch()
         self.tabs.addTab(models_area, "Models")
@@ -1692,7 +1821,7 @@ class SettingsDialog(_Dialog):
             self.tabs.setCurrentWidget(models_area)
             if models.installed(root, download):
                 self._use_model(download)
-            else:
+            elif self.models_panel.downloading != download:  # asking again would cancel it
                 self.models_panel.start_download(download)
         layout.addWidget(self.tabs, 1)
         foot = QHBoxLayout()
@@ -1935,12 +2064,14 @@ class SettingsDialog(_Dialog):
             self._languages_changed()
 
     def done(self, result: int) -> None:
-        if self.models_panel.downloading is not None:
+        panel = self.models_panel
+        if panel.downloading is not None and not panel.shared:
             answer = QMessageBox.question(self, "Download in progress",
                                           "Closing Settings cancels the model download. Close anyway?")
             if answer != QMessageBox.StandardButton.Yes:
                 return
-            self.models_panel.cancel_download()
+            panel.cancel_download()
+        panel.detach()
         super().done(result)
 
     def _text_tab(self, settings: Settings) -> QWidget:

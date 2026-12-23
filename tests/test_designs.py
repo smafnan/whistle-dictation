@@ -469,6 +469,10 @@ def test_the_sentence_beside_the_heading_does_not_repeat_the_heading_or_the_pict
     # The speech model is named once: not beside a sentence that names it.
     named = base.Facts(line="English + German   ·   Cohere Transcribe 2 · GPU")
     assert base.line(named) == ("English + German", "Cohere Transcribe 2 · GPU")
+    # A model that is on its way takes the model's place, also while the sentence names the model.
+    fetching = replace(named, fetch="37 % of Cohere Transcribe 2 downloaded")
+    assert base.line(fetching) == ("English + German", "37 % of Cohere Transcribe 2 downloaded")
+    assert base.line(replace(fetching, status="Loading Cohere Transcribe 2 · GPU…"))[1] == fetching.fetch
     assert base.line(replace(named, status="Loading Cohere Transcribe 2 · GPU…")) == ("English + German", "")
     assert base.line(base.Facts(line="English")) == ("English", "")
 

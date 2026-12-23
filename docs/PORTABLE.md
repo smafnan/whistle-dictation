@@ -50,7 +50,7 @@ and speech models; **licenses/** contains upstream license resources.
 | **Whistle.exe** | The app |
 | **_internal/** | Python, Qt and the speech engines the app runs on |
 | **models/** | The bundled speech models, and every model you download later |
-| **data/** | Created on first start: your settings, usage counts and logs |
+| **data/** | Created on first start: your settings, usage counts, logs and the state of the first download |
 | **licenses/**, **THIRD_PARTY.md**, **LICENSE** | License texts and notices |
 | **docs/**, **README.md**, **settings.example.json** | Documentation and an example settings file |
 
@@ -60,11 +60,30 @@ processor). On its first start the app uses Cohere Transcribe 2 Nano when this P
 has a graphics processor with a Vulkan driver that fits it, otherwise Parakeet v3.
 If Nano cannot start, the app loads Parakeet v3 instead, says so and keeps it.
 
-Every other model, including Cohere Transcribe 2 (2.35 GB) and Whisper
-large-v3-turbo, is downloaded in the app under **Settings → Models**. A download
-needs an internet connection. When the graphics processor of this PC could run a
-better model than the one in use, the first-run guide says so in one line with a
-**Download…** button; the offer appears only in that guide. On the Models tab,
+**Cohere Transcribe 2 comes by itself.** The most accurate model (2.35 GB) is too
+large for the ZIP. On the first start of a new copy, when the graphics processor
+of this PC reports enough memory for it (the model's size plus 20 %) and the disk
+has room, the app downloads it from Hugging Face in the background, without
+asking. You dictate with Nano meanwhile. The first-run guide shows how far the
+download is, with a **Stop** button; so do the line under the status, the tray
+menu (**Stop the download**) and **Settings → Models** (**Cancel**). When the file
+has passed its checksum and no dictation is running, the app starts using it and
+says so. If it cannot start on this PC, Nano comes back and is kept.
+
+This is the only time the app goes online without a click. It does not happen on a
+PC that is not sure to run the model, in a folder that already has your settings
+(copying `data` from an older version keeps the model you use), after you stopped
+it, after you chose a model yourself, or after it failed on three starts. The app
+cannot tell a metered connection from another one: stop the download if 2.35 GB
+matters on yours. A download that was interrupted, or stopped, goes on from where
+it was when it is started again; **Remove** on the Models tab deletes a partial
+download.
+
+Every other model, including Whisper large-v3-turbo, is downloaded in the app
+under **Settings → Models**. A download needs an internet connection. When the
+graphics processor of this PC could run a better model than the one in use, and
+that model is not on its way already, the first-run guide says so in one line with
+a **Download…** button; the offer appears only in that guide. On the Models tab,
 **Use this model** selects a downloaded model and **Save** starts using it.
 
 **Settings → Advanced → Windows → Show Whistle in the Start menu** adds a

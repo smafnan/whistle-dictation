@@ -251,7 +251,8 @@ def main(argv: list[str] | None = None) -> int:
             threading.Thread(target=models.warm_gpus, name="whistle-gpu-warm-up", daemon=True).start()
         controller = TrayApplication(application, root, hidden=args.hidden or args.smoke_test or bool(verb),
             hotkey_override=args.hotkey or ("Ctrl+Alt+Shift+F24" if args.smoke_test else None),
-            design_override=args.design)
+            design_override=args.design,
+            automatic_download=not args.smoke_test)  # a start test never goes online
         if not args.smoke_test:
             control_server = ControlServer(controller.remote_command)
             application.aboutToQuit.connect(control_server.close)

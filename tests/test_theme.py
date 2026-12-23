@@ -134,6 +134,42 @@ def test_the_offer_takes_the_place_of_the_quick_check_button(application):
         window.deleteLater()
 
 
+def test_a_download_is_shown_in_the_guide_and_beside_the_model(application):
+    window = ui.MainWindow()
+    try:
+        window.apply_settings(Settings())
+        window.set_onboarding(True)
+        window.show_offer("cohere")
+        assert window.privacy.text() == "Nothing leaves this computer." and window.facts().fetch == ""
+        window.show_fetch("cohere", 37)
+        assert not window.offer.isHidden() and window.welcome_check.isHidden()
+        assert window.offer_text.text() == ("Downloading Cohere Transcribe 2: 37 % of 2.4 GB. "
+                                            "Dictation works meanwhile.")
+        assert window.offer_button.text() == "Stop"
+        assert window.shortcut.text() == "English   ·   37 % of Cohere Transcribe 2 downloaded"
+        facts = window.facts()  # what the other three designs draw
+        assert facts.fetch == "37 % of Cohere Transcribe 2 downloaded" and "downloaded" not in facts.line
+        # The files come from the internet: the sentence says exactly what stays here.
+        assert window.privacy.text() == "Voice and text stay on this computer."
+        window.show_fetch("cohere", 38)
+        assert "38 %" in window.offer_text.text() and "38 %" in window.shortcut.text()
+        window.show_offer(None)  # the guide no longer offers it: the download is still said
+        assert not window.offer.isHidden() and window.offer_button.text() == "Stop"
+        window.show_fetch(None)
+        assert window.offer.isHidden() and not window.welcome_check.isHidden()
+        assert window.shortcut.text() == window.facts().line and window.facts().fetch == ""
+        assert window.privacy.text() == "Nothing leaves this computer."
+        # With an online AI service the sentence is about that service, with or without a download.
+        window.apply_settings(Settings(ai_cleanup="always", ai_base_url="https://api.example.com/v1"))
+        online = window.privacy.text()
+        window.show_fetch("cohere", 5)
+        assert window.privacy.text() == online and "AI service" in online
+    finally:
+        window.quitting = True
+        window.close()
+        window.deleteLater()
+
+
 def test_overlay_text_is_readable_on_the_pill():
     for colour in (theme.DARK.text, theme.DARK.accent, theme.DARK.warning, theme.DARK.success, theme.DARK.danger,
                    theme.ICE):

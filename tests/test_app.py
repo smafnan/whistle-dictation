@@ -174,10 +174,10 @@ def harness(monkeypatch, tmp_path, qt_application):
     cues = Mock()
     monkeypatch.setattr(app_module, "play_cue", cues)
 
-    def build(*, ready=True, hotkey_override=None, design="sand"):
+    def build(*, ready=True, hotkey_override=None, design="sand", **options):
         controller = app_module.TrayApplication(
             qt_application, tmp_path, hidden=True, engine=engine, recorder_factory=make_recorder,
-            hotkey_override=hotkey_override, design_override=design,
+            hotkey_override=hotkey_override, design_override=design, **options,
         )
         controllers.append(controller)
         controller.timer.stop()
@@ -636,7 +636,8 @@ def test_modal_settings_dialog_cannot_open_a_second_settings_dialog(harness):
     harness.monkeypatch.setattr(app_module, "SettingsDialog", factory)
     controller.edit_settings()
 
-    factory.assert_called_once_with(controller.settings, controller.window, controller.root)
+    factory.assert_called_once_with(controller.settings, controller.window, controller.root,
+                                    fetch=controller.fetch)
     assert not harness.recorders
 
 
@@ -906,6 +907,9 @@ class FakeProcess:
     def waitForFinished(self, _timeout):
         return True
 
+    def deleteLater(self):
+        self.deleted = True
+
     def readAllStandardError(self):
         return b"Parakeet setup failed: network unreachable\n"
 
@@ -1069,15 +1073,402 @@ def test_first_run_guide_offers_the_better_model_this_computer_can_run(harness):
     controller.tick()
     assert not window.offer.isHidden() and window.offered_model == "cohere"
     assert "Cohere Transcribe 2" in window.offer_text.text() and "2.4 GB" in window.offer_button.text()
-    opened = []
 
-    def dialog(settings, parent, root, **options):
-        opened.append(options)
-        return SimpleNamespace(exec=lambda: 0, result_settings=None)
 
-    harness.monkeypatch.setattr(app_module, "SettingsDialog", dialog)
+def fetch_scene(harness, present, gpus=None, free=50_000_000_000):
+    """A first start with these models in the folder, and a stand-in for the download process."""
+    from whistle import ui
+
+    offer_scene(harness, present, BIG_GPU if gpus is None else gpus)
+    harness.monkeypatch.setattr(ui, "QProcess", FakeProcess)
+    harness.monkeypatch.setattr(app_module.shutil, "disk_usage", lambda path: SimpleNamespace(free=free))
+    FakeProcess.instances.clear()
+
+
+def started_downloads():
+    return [process.started[1][-1] for process in FakeProcess.instances if process.started]
+
+
+def download_state(tmp_path):
+    return app_module.models.download_state(tmp_path)
+
+
+def test_the_guide_button_downloads_the_offered_model_and_then_uses_it(harness, tmp_path):
+    present = {"cohere_nano", "parakeet"}
+    fetch_scene(harness, present)
+    controller = harness.build()  # no download by itself: the unit tests and the start test
+    window = controller.window
+    controller.tick()
+    assert started_downloads() == [] and download_state(tmp_path) is None
+    assert window.offered_model == "cohere" and window.offer_button.text() == "Download 2.4 GB…"
+    opened = Mock()
+    harness.monkeypatch.setattr(app_module, "SettingsDialog", opened)
     window.offer_button.click()
-    assert opened == [{"download": "cohere"}]
+    opened.assert_not_called()  # the download runs in the app, not in a Settings window
+    assert started_downloads() == ["cohere"] and controller.fetch.model == "cohere"
+    assert window.offer_button.text() == "Stop"
+    assert window.offer_text.text() == ("Downloading Cohere Transcribe 2: 0 % of 2.4 GB. "
+                                        "Dictation works meanwhile.")
+    window.offer_button.click()  # Stop
+    assert FakeProcess.instances[-1].killed and controller.fetch.model is None
+    controller.tick()
+    assert window.offer_button.text() == "Download 2.4 GB…" and not window.offer.isHidden()
+    assert "is stopped" in window.status.text()
+    window.offer_button.click()
+    present.add("cohere")
+    FakeProcess.instances[-1].finish(0)
+    starts = harness.engine.start_calls
+    controller.tick()
+    assert controller.settings.recognizer == controller.engine.recognizer == "cohere"
+    assert harness.engine.start_calls == starts + 1 and "Loading it" in window.status.text()
+    assert download_state(tmp_path) is None  # this file is only for the download the app starts itself
+
+
+def test_a_new_copy_fetches_the_larger_model_by_itself_and_then_uses_it(harness, tmp_path):
+    present = {"cohere_nano", "parakeet"}
+    fetch_scene(harness, present)
+    controller = harness.build(automatic_download=True)
+    window = controller.window
+    assert download_state(tmp_path) == "pending" and started_downloads() == []
+    assert window.offer.isHidden()  # no offer for the moment before the download starts
+    controller.tick()  # the speech engine runs and the GPU is known
+    assert started_downloads() == ["cohere"] and str(tmp_path) in FakeProcess.instances[-1].started[1]
+    assert controller.settings.recognizer == "cohere_nano"  # dictation works meanwhile
+    assert window.offer_button.text() == "Stop" and "Downloading Cohere Transcribe 2" in window.offer_text.text()
+    assert window.shortcut.text() == "English   ·   0 % of Cohere Transcribe 2 downloaded"
+    assert controller.fetch_action.isVisible() and controller.fetch_stop_action.isVisible()
+    assert controller.fetch_action.text() == "Downloading Cohere Transcribe 2 · 0 %"
+    controller.notice.assert_called_once()  # the window is hidden: the tray says what is going on
+    assert "Downloading Cohere Transcribe 2 (2.4 GB)" in controller.notice.call_args.args[0]
+    controller.tick()
+    assert started_downloads() == ["cohere"]  # one download, not one for every tick
+
+    present.add("cohere")
+    FakeProcess.instances[-1].finish(0)
+    assert not controller.fetch_action.isVisible() and not controller.fetch_stop_action.isVisible()
+    assert window.shortcut.text() == "English   ·   Cohere Transcribe 2 Nano · GPU"
+    starts = harness.engine.start_calls
+    controller.tick()
+    assert controller.settings.recognizer == controller.engine.recognizer == "cohere"
+    assert controller.settings.automatic_model and harness.engine.start_calls == starts + 1
+    assert saved_model(tmp_path) == "cohere" and download_state(tmp_path) == "done"
+    assert window.status.text() == "Cohere Transcribe 2 is downloaded. Loading it…"
+    harness.engine.events.append({"kind": "ready"})
+    controller.tick()
+    assert controller.session.state == State.READY and not controller.settings.automatic_model
+    assert not app_module.load_settings(tmp_path / "data" / "settings.json").automatic_model
+
+
+def test_a_fetched_model_that_cannot_load_gives_way_to_the_one_before(harness, tmp_path):
+    present = {"cohere_nano", "parakeet"}
+    fetch_scene(harness, present)
+    controller = harness.build(automatic_download=True)
+    controller.tick()
+    present.add("cohere")
+    FakeProcess.instances[-1].finish(0)
+    controller.tick()
+    assert controller.engine.recognizer == "cohere"
+    controller.handle_event(LOAD_FAILED)
+    assert controller.engine.recognizer == controller.settings.recognizer == "cohere_nano"
+    assert "could not start on this computer" in controller.window.status.text()
+    assert saved_model(tmp_path) == "cohere_nano" and download_state(tmp_path) == "done"
+    harness.engine.events.append({"kind": "ready"})
+    controller.tick()
+    controller.tick()
+    assert controller.session.state == State.READY and started_downloads() == ["cohere"]
+    controller.shutdown()
+    again = harness.build(automatic_download=True)  # the next start does not climb back
+    again.tick()
+    assert again.engine.recognizer == "cohere_nano" and started_downloads() == ["cohere"]
+
+
+def test_the_switch_to_a_fetched_model_waits_for_the_dictation_to_end(harness, tmp_path):
+    present = {"cohere_nano", "parakeet"}
+    fetch_scene(harness, present)
+    controller = harness.build(automatic_download=True)
+    controller.tick()
+    request_id = begin_processing(controller, preview=True)
+    present.add("cohere")
+    FakeProcess.instances[-1].finish(0)
+    starts = harness.engine.start_calls
+    controller.tick()
+    assert controller.settings.recognizer == "cohere_nano" and harness.engine.start_calls == starts
+    assert harness.engine.submissions[-1][2].recognizer == "cohere_nano"
+    harness.engine.events.append(result(request_id))
+    controller.tick()
+    assert controller.window.transcript.toPlainText() == "Hello world."
+    controller._settings_open = True  # a dialog is open: nothing changes under it
+    controller.tick()
+    assert controller.settings.recognizer == "cohere_nano"
+    controller._settings_open = False
+    controller.tick()
+    assert controller.settings.recognizer == "cohere" and harness.engine.start_calls == starts + 1
+
+
+def test_a_fetched_model_is_used_while_the_engine_sleeps_but_not_while_it_has_failed(harness, tmp_path):
+    present = {"cohere_nano", "parakeet"}
+    fetch_scene(harness, present)
+    controller = harness.build(automatic_download=True)
+    controller.tick()
+    controller._close_engine()
+    controller.session.sleep()  # unloaded after idle minutes, as _maybe_unload() does
+    assert controller.session.state == State.SLEEPING
+    present.add("cohere")
+    FakeProcess.instances[-1].finish(0)
+    starts = harness.engine.start_calls
+    controller.tick()
+    # The next dictation must not load the old model first: the new one loads now.
+    assert controller.settings.recognizer == controller.engine.recognizer == "cohere"
+    assert harness.engine.start_calls == starts + 1 and controller.session.state == State.LOADING
+
+    # An engine that has stopped: nothing is switched until it runs again.
+    controller.handle_event({"kind": "ready"})
+    controller._fetch_switch = "cohere_nano"
+    controller.session.fail()
+    assert controller.session.state == State.ERROR
+    controller.tick()
+    assert controller.settings.recognizer == "cohere" and controller._fetch_switch == "cohere_nano"
+    controller.session.ready()
+    controller.tick()
+    assert controller.settings.recognizer == "cohere_nano"
+
+
+def test_stop_ends_the_automatic_download_for_good(harness, tmp_path):
+    fetch_scene(harness, {"cohere_nano", "parakeet"})
+    controller = harness.build(automatic_download=True)
+    controller.tick()
+    controller.fetch_stop_action.trigger()  # the tray menu
+    assert FakeProcess.instances[-1].killed and controller.fetch.model is None
+    assert download_state(tmp_path) == "stopped" and not controller.fetch_action.isVisible()
+    assert "is stopped" in controller.window.status.text()
+    controller.tick()
+    # The guide offers the model again, to be fetched by a click.
+    assert controller.window.offer_button.text() == "Download 2.4 GB…"
+    assert started_downloads() == ["cohere"]
+    controller.shutdown()
+    again = harness.build(automatic_download=True)
+    again.tick()
+    again.tick()
+    assert started_downloads() == ["cohere"] and download_state(tmp_path) == "stopped"
+
+
+def test_an_unfinished_download_goes_on_at_the_next_start(harness, tmp_path):
+    fetch_scene(harness, {"cohere_nano", "parakeet"})
+    controller = harness.build(automatic_download=True)
+    controller.tick()
+    controller.shutdown()  # quitting ends the child process and keeps what is on disk
+    assert FakeProcess.instances[-1].killed and download_state(tmp_path) == "pending"
+    assert (tmp_path / "data" / "settings.json").exists()  # no longer a first start
+    again = harness.build(automatic_download=True)
+    again.tick()
+    assert started_downloads() == ["cohere", "cohere"]
+
+
+def test_a_model_that_arrived_while_the_app_closed_is_used_at_the_next_start(harness, tmp_path):
+    present = {"cohere_nano", "parakeet"}
+    fetch_scene(harness, present)
+    controller = harness.build(automatic_download=True)
+    controller.tick()
+    controller.shutdown()
+    present.add("cohere")
+    # Saved by the first start: the fast model, kept like a chosen one.
+    assert saved_model(tmp_path) == "cohere_nano"
+    again = harness.build(automatic_download=True)
+    again.tick()
+    again.tick()
+    assert again.settings.recognizer == "cohere" and download_state(tmp_path) == "done"
+    assert started_downloads() == ["cohere"]
+
+
+def test_a_copy_that_already_has_settings_fetches_nothing_by_itself(harness, tmp_path):
+    path = tmp_path / "data" / "settings.json"
+    path.parent.mkdir()
+    path.write_text('{"recognizer": "cohere_nano"}\n', encoding="utf-8")
+    fetch_scene(harness, {"cohere_nano", "parakeet"})
+    controller = harness.build(automatic_download=True)
+    controller.tick()
+    controller.tick()
+    assert started_downloads() == [] and download_state(tmp_path) is None
+    assert not (tmp_path / "data" / "model-download.json").exists()
+    assert controller.settings.recognizer == "cohere_nano"
+
+
+@pytest.mark.parametrize("gpus", [
+    {"gguf": [], "openvino": []},                                    # no graphics processor
+    {"gguf": [("A GPU that does not say its memory", 0)], "openvino": []},
+    {"gguf": [("A small GPU (2GB)", 2_000_000_000)], "openvino": []},
+])
+def test_nothing_is_fetched_for_a_computer_that_is_not_sure_to_run_the_model(harness, tmp_path, gpus):
+    fetch_scene(harness, {"cohere_nano", "parakeet"}, gpus)
+    controller = harness.build(automatic_download=True)
+    controller.tick()
+    controller.tick()
+    assert started_downloads() == [] and download_state(tmp_path) == "unsuitable"
+    controller.shutdown()
+    again = harness.build(automatic_download=True)
+    again.tick()
+    assert started_downloads() == []
+
+
+def test_nothing_is_fetched_after_a_gpu_model_failed_to_load_on_this_start(harness, tmp_path):
+    first_start_with_gpu_models(harness)
+    fetch_scene(harness, {"cohere_nano", "turbo"})
+    controller = harness.build(ready=False, automatic_download=True)
+    controller.handle_event(LOAD_FAILED)  # the fast GPU model cannot load: the larger one would not either
+    assert controller.engine.recognizer == "turbo"
+    harness.engine.events.append({"kind": "ready"})
+    controller.tick()
+    controller.tick()
+    assert started_downloads() == [] and download_state(tmp_path) == "unsuitable"
+
+
+def test_the_users_own_choice_of_model_is_not_replaced(harness, tmp_path):
+    present = {"cohere_nano", "parakeet"}
+    fetch_scene(harness, present)
+    controller = harness.build(automatic_download=True)
+    controller.tick()
+    controller._apply_settings(replace(controller.settings, recognizer="parakeet"))
+    assert download_state(tmp_path) == "chosen"
+    assert controller.fetch.model == "cohere"  # the download may finish: the model is then a choice
+    harness.engine.events.append({"kind": "ready"})
+    controller.tick()
+    present.add("cohere")
+    FakeProcess.instances[-1].finish(0)
+    controller.tick()
+    controller.tick()
+    assert controller.settings.recognizer == controller.engine.recognizer == "parakeet"
+    assert controller.window.status.text() == "Cohere Transcribe 2 is downloaded. Choose it in Settings → Models."
+    controller.shutdown()
+    again = harness.build(automatic_download=True)
+    again.tick()
+    again.tick()
+    assert again.settings.recognizer == "parakeet" and started_downloads() == ["cohere"]
+
+
+def test_choosing_the_model_in_use_in_the_voice_check_keeps_it(harness, tmp_path):
+    present = {"cohere_nano", "parakeet"}
+    fetch_scene(harness, present)
+    controller = harness.build(automatic_download=True)
+    controller.tick()
+    dialog = SimpleNamespace(exec=lambda: 1, chosen_model="cohere_nano")
+    harness.monkeypatch.setattr(app_module, "VoiceCheckDialog", lambda *args, **options: dialog)
+    controller.voice_check()
+    assert download_state(tmp_path) == "chosen"
+    present.add("cohere")
+    FakeProcess.instances[-1].finish(0)
+    controller.tick()
+    assert controller.settings.recognizer == "cohere_nano"
+
+
+def test_a_failed_download_is_quiet_and_given_up_after_three_starts(harness, tmp_path):
+    fetch_scene(harness, {"cohere_nano", "parakeet"})
+    warning = Mock()
+    harness.monkeypatch.setattr(app_module.QMessageBox, "warning", warning)
+    for start in (1, 2, 3):
+        controller = harness.build(automatic_download=True)
+        controller.tick()
+        assert len(started_downloads()) == start
+        FakeProcess.instances[-1].finish(1)
+        assert controller.window.status.text() == (
+            "Cohere Transcribe 2 could not be downloaded, so Whistle keeps using Cohere Transcribe 2 Nano · GPU. "
+            "Download it in Settings → Models when you are online.")
+        assert controller.settings.recognizer == "cohere_nano" and controller.session.state == State.READY
+        assert app_module.models.download_failures(tmp_path) == start
+        assert download_state(tmp_path) == ("pending" if start < 3 else "failed")
+        controller.tick()
+        controller.tick()
+        assert len(started_downloads()) == start  # not again before the next start
+        controller.shutdown()
+    warning.assert_not_called()
+    again = harness.build(automatic_download=True)
+    again.tick()
+    again.tick()
+    assert len(started_downloads()) == 3
+
+
+def test_a_full_disk_starts_no_download(harness, tmp_path):
+    fetch_scene(harness, {"cohere_nano", "parakeet"}, free=3_000_000_000)  # the model and 1 GB spare do not fit
+    controller = harness.build(automatic_download=True)
+    controller.tick()
+    assert started_downloads() == [] and controller.fetch.model is None
+    assert controller.window.status.text() == ("Cohere Transcribe 2 was not downloaded: "
+                                               "it needs 2.4 GB of free disk space.")
+    assert download_state(tmp_path) == "pending" and app_module.models.download_failures(tmp_path) == 1
+
+
+def test_settings_shows_the_download_the_app_runs_and_does_not_end_it(harness, tmp_path):
+    from whistle import ui
+
+    fetch_scene(harness, {"cohere_nano", "parakeet"})
+    controller = harness.build(automatic_download=True)
+    controller.tick()
+    process = FakeProcess.instances[-1]
+    asked = Mock()
+    harness.monkeypatch.setattr(ui.QMessageBox, "question", asked)
+    seen = {}
+    real = ui.SettingsDialog
+
+    def settings_dialog(settings, window, root, **options):
+        dialog = real(settings, None, root, **options)
+        dialog.models_panel.timer.stop()
+        row = dialog.models_panel.rows["cohere"]
+        seen.update(fetch=options.get("fetch"), status=row["status"].text(), button=row["download"].text(),
+                    others=dialog.models_panel.rows["whisper_small"]["download"].isEnabled())
+        return SimpleNamespace(exec=lambda: (dialog.done(0), 0)[1], result_settings=None)
+
+    harness.monkeypatch.setattr(app_module, "SettingsDialog", settings_dialog)
+    controller.edit_settings()
+    assert seen == {"fetch": controller.fetch, "status": "Downloading… 0%", "button": "Cancel", "others": False}
+    asked.assert_not_called()  # closing Settings asks nothing: the download is the app's
+    assert not process.killed and controller.fetch.model == "cohere"
+    assert started_downloads() == ["cohere"]
+
+
+def test_cancel_on_the_models_tab_stops_the_apps_download(harness, tmp_path):
+    from whistle import ui
+
+    fetch_scene(harness, {"cohere_nano", "parakeet"})
+    controller = harness.build(automatic_download=True)
+    controller.tick()
+    panel = ui.ModelsPanel(tmp_path, "cohere_nano", fetch=controller.fetch)
+    try:
+        panel.rows["cohere"]["download"].click()  # reads Cancel
+        assert FakeProcess.instances[-1].killed and controller.fetch.model is None
+        assert download_state(tmp_path) == "stopped" and "cancelled" in panel.error.text()
+        assert not controller.fetch_action.isVisible()
+    finally:
+        panel.detach()
+        panel.deleteLater()
+
+
+def test_quitting_ends_a_running_download(harness, tmp_path):
+    fetch_scene(harness, {"cohere_nano", "parakeet"})
+    controller = harness.build(automatic_download=True)
+    controller.tick()
+    stopped = Mock()
+    controller.fetch.stopped.connect(stopped)
+    controller.shutdown()
+    assert FakeProcess.instances[-1].killed
+    stopped.assert_not_called()  # quitting is not the user's Stop
+    assert download_state(tmp_path) == "pending"
+
+
+def test_models_panel_lets_a_partial_download_go_on_or_be_removed(models_panel, tmp_path, monkeypatch):
+    panel, ui = models_panel.panel, models_panel.ui
+    partial = ui.models.model_directory(tmp_path, "whisper_small") / ".cache" / "part.incomplete"
+    partial.parent.mkdir(parents=True)
+    partial.write_bytes(b"0" * 100)
+    panel.refresh()
+    row = panel.rows["whisper_small"]
+    assert row["status"].text() == "Partly downloaded" and row["download"].text() == "Continue download"
+    assert not row["remove"].isHidden() and row["remove"].isEnabled()
+    asked = []
+    monkeypatch.setattr(ui.QMessageBox, "question",
+                        lambda parent, title, text: asked.append(text) or ui.QMessageBox.StandardButton.Yes)
+    panel.remove("whisper_small")
+    assert len(asked) == 1 and "partly downloaded" in asked[0]
+    assert not partial.exists()
+    assert row["status"].text() == "Not downloaded" and row["remove"].isHidden()
 
 
 def test_no_model_is_offered_without_a_gpu_or_after_the_guide(harness):
@@ -2815,7 +3206,7 @@ def test_settings_saved_unchanged_during_a_fallback_keep_the_new_model(harness, 
     first_start_with_gpu_models(harness)
     controller = harness.build(ready=False)
 
-    def settings_dialog(settings, window, root):
+    def settings_dialog(settings, window, root, **options):
         def execute():
             controller.handle_event(LOAD_FAILED)  # the model fails while the dialog is open
             return 1
@@ -2874,7 +3265,7 @@ def test_picking_the_model_now_running_in_settings_makes_it_the_users_choice(har
     first_start_with_gpu_models(harness)
     controller = harness.build(ready=False)
 
-    def settings_dialog(settings, window, root):
+    def settings_dialog(settings, window, root, **options):
         def execute():
             controller.handle_event(LOAD_FAILED)  # Intel-GPU Whisper now loads instead
             return 1
@@ -2954,7 +3345,7 @@ def test_saved_settings_from_an_earlier_version_stay_as_they_are(harness, tmp_pa
     controller = harness.build()
     assert path.read_text(encoding="utf-8") == '{"recognizer": "cohere_nano", "onboarded": true}\n'
 
-    def settings_dialog(settings, window, root):
+    def settings_dialog(settings, window, root, **options):
         return SimpleNamespace(exec=lambda: 1, result_settings=replace(settings, trailing_space=False))
 
     harness.monkeypatch.setattr(app_module, "SettingsDialog", settings_dialog)

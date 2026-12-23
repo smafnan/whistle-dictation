@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import shutil
 import threading
 import time
 from collections import deque
@@ -26,7 +27,8 @@ from .session import Session, State
 from .stats import Stats
 from .sidecar import SideRunner
 from . import designs, theme
-from .ui import Indicator, MainWindow, SelfTestDialog, SettingsDialog, VoiceCheckDialog, pretty_key
+from .ui import (Indicator, MainWindow, ModelFetch, SelfTestDialog, SettingsDialog, VoiceCheckDialog,
+                 pretty_key)
 from . import system
 from .postprocess import postprocess
 from .win32 import (KEYEVENTF_KEYUP, GlobalHotkey, NativeError, capture_target, caret_position,
@@ -74,7 +76,11 @@ class TrayApplication(QObject):
 
     def __init__(self, application: QApplication, root: Path, *, hidden: bool = False,
                  engine=None, recorder_factory=MicrophoneRecorder, hotkey_override: str | None = None,
-                 side_engine_factory=None, design_override: str | None = None):
+                 side_engine_factory=None, design_override: str | None = None,
+                 fetch=None, automatic_download: bool = False):
+        """`automatic_download` lets a new copy fetch models.AUTOMATIC by itself (see
+        _begin_automatic). It is off unless the caller asks: a start test and the unit tests
+        must never go online."""
         super().__init__()
         self.application = application
         self.root = root
@@ -120,6 +126,21 @@ class TrayApplication(QObject):
         self.stats_path = root / "data" / "stats.json"
         self.stats = Stats.load(self.stats_path)
         self._key_probe = None  # the quick check listens to the dictation key while it is open
+        # Model downloads the app runs itself, one at a time: shown in the window, in the tray menu
+        # and on the Models tab of Settings, and ended when the app quits.
+        self.fetch = fetch if fetch is not None else ModelFetch(root, self)
+        self.fetch.finished.connect(self._fetch_finished)
+        self.fetch.stopped.connect(self._fetch_stopped)
+        self._fetch_use = False  # start using the model that is being fetched once it is here
+        self._fetch_automatic = False  # the download that runs was started by the app itself
+        self._fetch_switch: str | None = None  # a fetched model to start using when nothing is dictated
+        self._fetch_seen = 0.0  # when the progress was last read from the disk
+        # The download a new copy starts by itself. Its state has a file of its own, written on
+        # the first start only: a copy that already has settings never starts one.
+        self._auto_state = models.download_state(root) if automatic_download else None
+        if automatic_download and first_run and self._auto_state is None:
+            self._set_auto_state("pending")
+        self._auto_due = self._auto_state == "pending"
         self.window = MainWindow()
         self.window.apply_settings(self.settings)
         self.window.show_stats(self.stats.summary())
@@ -135,6 +156,12 @@ class TrayApplication(QObject):
         self.menu = QMenu()
         self.open_action = self.menu.addAction("Open Whistle")
         self.status_action = self.menu.addAction("Preparing engine…")
+        self.fetch_action = self.menu.addAction("")  # which model is being downloaded, and how far
+        self.fetch_action.setEnabled(False)
+        self.fetch_stop_action = self.menu.addAction("Stop the download")
+        self.fetch_stop_action.triggered.connect(lambda: self.fetch.stop())
+        for action in (self.fetch_action, self.fetch_stop_action):
+            action.setVisible(False)
         self.status_action.setEnabled(False)
         self.menu.addSeparator()
         self.cancel_action = self.menu.addAction("Cancel dictation")
@@ -872,6 +899,15 @@ class TrayApplication(QObject):
             return
         if self._offer_due and models.gpus_known():
             self._refresh_offer()
+        if self._auto_due and self._engine_ready and models.gpus_known():
+            self._begin_automatic()
+        if self.fetch.model:
+            self._show_fetch()
+        # A fetched model is put to use when nothing is dictated: also while the model in use is
+        # unloaded to save memory, so that the next dictation does not load the old one first.
+        if (self._fetch_switch and not self._settings_open and self._queued is None and not self.side.busy
+                and self.session.state in (State.READY, State.SLEEPING)):
+            self._use_fetched()
         self.side.poll()
         self._maybe_unload()
         if self._locked and self.session.state == State.RECORDING and self.recorder:
@@ -1296,7 +1332,9 @@ class TrayApplication(QObject):
             return
         if chosen != self.settings.recognizer:
             self._apply_settings(replace(self.settings, recognizer=chosen), chose_model=True)
-        elif self.settings.automatic_model:
+            return
+        self._user_chose_model()  # choosing the model in use is a choice too: nothing replaces it
+        if self.settings.automatic_model:
             # Choosing the model that is already loading still makes it the user's own choice.
             self.settings = replace(self.settings, automatic_model=False)
             self._save_model_choice()
@@ -1326,11 +1364,167 @@ class TrayApplication(QObject):
         model is not downloaded. Never after the guide: the Models tab marks it from then on."""
         self._offer_due = False
         better = models.upgrade(self.root, self.settings.recognizer) if self.window.onboarding else None
+        if self._auto_due and better == models.AUTOMATIC:
+            better = None  # the app is about to fetch it by itself: no offer for a moment only
         self.window.show_offer(better)
 
     def get_offered_model(self) -> None:
-        if self.window.offered_model:
-            self.edit_settings(download=self.window.offered_model)
+        """The button of the first-run guide: fetch the offered model and use it, or stop the
+        download that is running."""
+        if self.fetch.model:
+            self.fetch.stop()
+        elif self.window.offered_model:
+            self._start_fetch(self.window.offered_model, use=True)
+
+    # ---- model downloads the app runs itself ----
+
+    DISK_SPARE = 1_000_000_000  # bytes of the disk a model download must leave free
+
+    def _set_auto_state(self, state: str, failures: int = 0) -> None:
+        self._auto_state = state
+        try:
+            models.set_download_state(self.root, state, failures)
+        except OSError as exc:  # the download still runs; only the next start would not know
+            LOGGER.warning("Could not save the state of the model download (%s)", type(exc).__name__)
+
+    def _begin_automatic(self) -> None:
+        """A new copy fetches models.AUTOMATIC by itself and then uses it: once per start, when the
+        speech engine runs and this computer's GPUs are known. Never for a model this computer is
+        not sure to run, and never again after the user stopped it or chose a model."""
+        if self.fetch.model:
+            return  # a download the user started runs: look again when it has ended
+        self._auto_due = False
+        self._offer_due = True
+        model_id = models.AUTOMATIC
+        ranked, current = models.PREFERENCE, self.settings.recognizer
+        better = current in ranked and ranked.index(model_id) < ranked.index(current)
+        if models.installed(self.root, model_id):
+            # Already here: a build that came with it, or a download that ended as the app closed.
+            if better and model_id not in self._failed_models and models.usable(model_id):
+                self._fetch_switch = model_id
+            else:
+                self._set_auto_state("done")
+            return
+        gguf_failed = any(models.get(failed).engine == "gguf" for failed in self._failed_models)
+        if not better or gguf_failed or not models.surely_usable(model_id):
+            self._set_auto_state("unsuitable")
+            LOGGER.info("Model download not started (%s does not suit this computer)", model_id)
+            return
+        if not self._start_fetch(model_id, use=True, automatic=True):
+            self._automatic_failed()  # the disk is too full
+
+    def _automatic_failed(self) -> None:
+        """One more start on which the app's own download did not work. It is tried again at the
+        next start, and given up after a few: the Models tab keeps offering the model."""
+        failures = models.download_failures(self.root) + 1
+        self._set_auto_state("failed" if failures >= models.AUTOMATIC_TRIES else "pending", failures)
+
+    def _start_fetch(self, model_id: str, *, use: bool, automatic: bool = False) -> bool:
+        """Fetch a model in the background. `use`: start using it when it is here."""
+        spec = models.get(model_id)
+        name = spec.label.split(" · ")[0]
+        missing = max(0, spec.size_bytes - models.downloaded_bytes(self.root, model_id))
+        try:
+            free = shutil.disk_usage(self.root).free
+        except OSError:
+            free = None
+        if free is not None and free < missing + self.DISK_SPARE:
+            self._say_when_idle(f"{name} was not downloaded: it needs {missing / 1e9:.1f} GB of free disk space.")
+            return False
+        if not self.fetch.start(model_id):
+            return False
+        self._fetch_use, self._fetch_automatic = use, automatic
+        LOGGER.info("Model download started (%s%s)", model_id, ", by the app" if automatic else "")
+        if automatic and not self.window.isVisible():
+            self.notice(f"Downloading {name} ({spec.size_mb / 1000:.1f} GB), the most accurate model this PC "
+                        "can run. Stop it in the tray menu or in Settings → Models.")
+        self._show_fetch(now=True)
+        return True
+
+    def _show_fetch(self, now: bool = False) -> None:
+        """Say which model is being downloaded and how far it is; read from the disk once a second."""
+        model_id = self.fetch.model
+        if model_id and not now and time.monotonic() - self._fetch_seen < 1.0:
+            return
+        self._fetch_seen = time.monotonic()
+        percent = self.fetch.percent() if model_id else 0
+        self.window.show_fetch(model_id, percent)
+        for action in (self.fetch_action, self.fetch_stop_action):
+            action.setVisible(bool(model_id))
+        if model_id:
+            name = models.get(model_id).label.split(" · ")[0]
+            self.fetch_action.setText(f"Downloading {name} · {percent} %")
+
+    def _say_when_idle(self, message: str) -> None:
+        """One sentence about a download, unless a dictation has the word."""
+        if self.session.state == State.READY:
+            self.set_status(message)
+
+    def _fetch_stopped(self, model_id: str) -> None:
+        self._fetch_use = self._fetch_automatic = False
+        self._fetch_switch = None
+        if model_id == models.AUTOMATIC and self._auto_state == "pending":
+            self._set_auto_state("stopped")
+        LOGGER.info("Model download stopped (%s)", model_id)
+        self._show_fetch(now=True)
+        self._offer_due = True
+        name = models.get(model_id).label.split(" · ")[0]
+        self._say_when_idle(f"The download of {name} is stopped. Start it again any time in Settings → Models.")
+
+    def _fetch_finished(self, model_id: str, ok: bool, problem: str) -> None:
+        use, self._fetch_use = self._fetch_use, False
+        automatic, self._fetch_automatic = self._fetch_automatic, False
+        self._show_fetch(now=True)
+        self._refresh_models()
+        self._offer_due = True
+        name = models.get(model_id).label.split(" · ")[0]
+        if not ok:
+            # Quiet: one sentence and no dialog. The app tries again at its next start, and gives
+            # up after a few starts; the Models tab says what went wrong when the user tries there.
+            LOGGER.warning("Model download failed (%s)", model_id)
+            if automatic and self._auto_state == "pending":
+                self._automatic_failed()
+            self._say_when_idle(f"{name} could not be downloaded, so Whistle keeps using "
+                                f"{models.get(self.settings.recognizer).label}. "
+                                "Download it in Settings → Models when you are online.")
+            return
+        LOGGER.info("Model download finished (%s)", model_id)
+        if use and model_id != self.settings.recognizer:
+            self._fetch_switch = model_id  # tick() starts using it as soon as nothing is dictated
+        else:
+            self._say_when_idle(f"{name} is downloaded. Choose it in Settings → Models.")
+
+    def _use_fetched(self) -> None:
+        """Start using a model that was fetched for that. It is the app's own pick again, so one
+        that cannot load on this computer falls back to the model below it, as on a first start.
+        Only the model is saved, as in _fall_back()."""
+        model_id, self._fetch_switch = self._fetch_switch, None
+        if model_id == models.AUTOMATIC and self._auto_state == "pending":
+            self._set_auto_state("done")
+        if model_id == self.settings.recognizer or not models.installed(self.root, model_id):
+            return
+        LOGGER.info("Using the downloaded model (%s)", model_id)
+        self.settings = replace(self.settings, recognizer=model_id, automatic_model=True)
+        self._save_model_choice()
+        self.window.apply_settings(self.settings)
+        self._offer_due = True
+        self.session.reset(reload=True)
+        self.engine.recognizer = model_id
+        name = models.get(model_id).label.split(" · ")[0]
+        try:
+            self._start_engine()
+            self.set_status(f"{name} is downloaded. Loading it…")
+        except Exception as exc:
+            self.session.fail()
+            self.set_status(f"Could not load the downloaded speech model: {exc}")
+
+    def _user_chose_model(self) -> None:
+        """The user's own choice of model wins. A download that runs may finish, but nothing is
+        switched for them, and the app starts no download by itself any more."""
+        self._fetch_use = False
+        self._fetch_switch = None
+        if self._auto_state == "pending":
+            self._set_auto_state("chosen")
 
     def _languages_chosen(self, codes: list) -> None:
         """Languages ticked in the first-run guide apply at once."""
@@ -1399,8 +1593,8 @@ class TrayApplication(QObject):
         self._settings_open = True
         opened_with = self.settings.recognizer
         try:
-            dialog = (SettingsDialog(self.settings, self.window, self.root, download=download) if download
-                      else SettingsDialog(self.settings, self.window, self.root))
+            options = {"download": download} if download else {}
+            dialog = SettingsDialog(self.settings, self.window, self.root, fetch=self.fetch, **options)
             accepted = dialog.exec()
         finally:
             self._settings_open = False
@@ -1437,6 +1631,8 @@ class TrayApplication(QObject):
         old = self.settings
         if chose_model is None:
             chose_model = new.recognizer != old.recognizer
+        if chose_model:
+            self._user_chose_model()
         new = replace(new, automatic_model=old.automatic_model and not chose_model)
         new_listener = None
         try:
@@ -1506,6 +1702,7 @@ class TrayApplication(QObject):
         self._pending_post.clear()
         self.close_recorder()
         self.side.cancel()
+        self.fetch.close()  # a download goes on from what is on disk at the next start
         self._close_engine()
         self.indicator.close()
         self.tray.hide()

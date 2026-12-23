@@ -22,6 +22,19 @@ this independently maintained project.
 - Setup and the in-app **Download** button fetch pinned public model files from
   Hugging Face; every file is checked against a recorded SHA256 before the model
   is loaded. Dictation itself makes no network request.
+- One download starts without a click: on the first start of a copy that has no
+  settings yet, the app fetches Cohere Transcribe 2 (2.35 GB) when the graphics
+  driver reports enough memory for it and the disk has room. It is shown with a
+  Stop button in the first-run guide, in the tray menu and on the Models tab, and
+  it is not started on a PC that is not sure to run the model, in a copy that
+  already has settings, after the user stopped it or chose a model, after three
+  failed starts, or by `--smoke-test`. What became of it is kept in
+  `data/model-download.json`. The app does not detect metered connections.
+- Downloads use plain HTTPS without an account: a Hugging Face token stored on the
+  computer is not sent, and the hub library's Xet transport, which keeps a cache in
+  the user's profile folder, is switched off. Hugging Face sees the IP address, the
+  file asked for and the versions of the download library and of Python (the
+  request header reads `unknown/None; hf_hub/1.6.0; python/3.12.10`).
 - Recordings of recent dictations are held in memory only. Settings, optional
   history text (`data/history.json`, off by default), usage counts without any text
   (`data/stats.json`) and metadata-only logs remain in the app directory.

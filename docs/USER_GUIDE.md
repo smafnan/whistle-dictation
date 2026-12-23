@@ -1,6 +1,6 @@
 # User guide
 
-This guide covers Whistle `v0.8.0`. For installation, start with the
+This guide covers Whistle `v0.8.1`. For installation, start with the
 [repository README](../README.md). This release is an experimental Windows tray
 application; test your microphone and intended text fields before relying on it
 for daily use.
@@ -89,14 +89,20 @@ The first time, the home page shows a short guide:
 
 **Done** puts the statistics back on the home page.
 
+On a PC whose graphics processor is sure to run Cohere Transcribe 2, a new copy
+downloads that model by itself on its first start (see *The model that comes by
+itself*). The guide then shows one more line, for example "Downloading Cohere
+Transcribe 2: 37 % of 2.4 GB. Dictation works meanwhile.", with a **Stop** button.
+
 When the graphics processor of this PC could run a better model than the one in
-use, and that model is not downloaded, the guide shows one more line, for example
-"Cohere Transcribe 2 is the most accurate model this PC can run.", with a
-**Download 2.4 GB…** button. The button opens Settings on the Models tab and
-starts the download. When it finishes the model is selected; click **Save** to
-start using it. The offer appears only in this guide, never afterwards. The model
-stays available under **Settings → Models**. While the offer is shown it takes the
-place of the guide's quick-check button; use **Quick check** at the top of the window.
+use, and that model is neither downloaded nor on its way, the line is an offer
+instead, for example "Cohere Transcribe 2 is the most accurate model this PC can
+run.", with a **Download 2.4 GB…** button. The button starts the download in the
+background; the line then shows how far it is, and the model is used as soon as it
+is there and no dictation is running. The offer appears only in this guide, never
+afterwards. The model stays available under **Settings → Models**. While the line
+is shown it takes the place of the guide's quick-check button; use **Quick check**
+at the top of the window.
 
 Click **Quick check** (in the guide or at the top of the window) once on a new computer. It
 runs four real tests and tells you what to change when one fails:
@@ -308,12 +314,46 @@ the **Speech model** list on the General tab, and the model is used after
 | Installed · in use | The model that is running now |
 | Installed · selected, Save to use it | Selected in this dialog; it is used after **Save** |
 | Installed | Downloaded; **Use this model** selects it |
+| Downloading… 37% | On its way; **Cancel** stops it |
+| Partly downloaded | A download that was stopped or interrupted; **Continue download** goes on from where it was, **Remove** deletes the partial files |
 | Not downloaded | **Download** fetches it |
 | Needs a graphics processor this PC does not have | A GPU model this PC cannot run; no download is offered |
 
 The best model for this PC is marked **Best for this PC**. That is the
 first model this PC can run in the first-start order given below, whether it is
 downloaded or not.
+
+A download goes on when you close Settings, one at a time. While one runs, the
+line under the status on the home page and the tray menu show how far it is, and
+the tray menu has **Stop the download**.
+
+### The model that comes by itself
+
+Cohere Transcribe 2 (2.35 GB) makes the fewest errors and is too large for the
+release file. On the first start of a new copy the app therefore downloads it from
+Hugging Face without asking, when two things hold: the graphics driver of this PC
+reports enough memory for the model (its size plus 20 %, about 2.8 GB), and the
+disk has room for it and 1 GB to spare. You dictate with the model the app started
+with meanwhile. When the file has passed its checksum and no dictation is running,
+the app starts using it and says "Cohere Transcribe 2 is downloaded. Loading it…".
+If it cannot start on this PC, the model before comes back, the app says so, and
+that one is kept.
+
+This is the only time the app goes online without a click. It does not happen:
+
+- on a PC that is not sure to run the model (no suitable graphics processor, one
+  with too little memory, or a driver that does not say how much it has);
+- in a copy that already has settings, so an update keeps the model you use;
+- after you stopped the download: it is then yours to start, with **Download** in
+  the first-run guide or **Continue download** on the Models tab;
+- after you chose a model yourself: a download that is running may finish, and the
+  model is then a choice on the Models tab;
+- after it failed on three starts of the app, for example without a connection.
+
+A failed download is one quiet sentence, not a dialog; the app tries again at its
+next start. The app cannot tell a metered connection from another one: stop the
+download if 2.35 GB matters on yours. Quitting the app ends a download; the next
+start goes on from where it was.
 
 | Model | Size | Languages | Notes |
 | --- | --- | --- | --- |
@@ -332,7 +372,8 @@ English, French, German, Italian, Spanish, Portuguese, Greek, Dutch, Polish,
 Chinese, Japanese, Korean, Vietnamese and Arabic, so they cover every language you
 can tick. Setup downloads Nano when it finds a GPU with a Vulkan driver, and the
 Intel-GPU Whisper model when it finds an Intel GPU; an Intel Arc laptop gets both.
-Setup does not fetch the full Cohere Transcribe 2: use its **Download** button.
+Setup does not fetch the full Cohere Transcribe 2: the app fetches it on its first
+start where this PC is sure to run it, and it has a **Download** button otherwise.
 
 The portable build comes with three models: Cactus Whistle, Nano and Parakeet TDT 0.6B
 v3. Whisper large-v3-turbo for the CPU is no longer part of it; download it here,
@@ -342,7 +383,8 @@ On its first start the app chooses the best installed model this computer can ru
 in this order: Cohere Transcribe 2, Nano, Whisper large-v3-turbo on the Intel GPU,
 Whisper large-v3-turbo on the CPU, Parakeet TDT 0.6B v3, then the others. A fresh
 portable copy therefore starts on Nano when this PC has a GPU with a Vulkan driver
-that fits it, otherwise on Parakeet v3. If the model it picked needs
+that fits it, otherwise on Parakeet v3, and moves on to Cohere Transcribe 2 when that
+model has arrived (see *The model that comes by itself*). If the model it picked needs
 the GPU and cannot start there (an untested graphics driver, too little graphics
 memory), it loads the next installed model further down that order, never one
 above it, says so and keeps that one. After that it keeps your choice; change it
@@ -574,8 +616,11 @@ text. Lost microphone audio also suppresses automatic insertion.
 
 Recognition always runs on this computer. With AI clean-up on, transcript text
 (never audio) goes to the configured server; the default is Ollama on this
-computer. Model downloads contact Hugging Face only when you click **Download**
-or run setup. **Copy transcript**, the paste options and copy-only use the Windows
+computer. Model downloads contact Hugging Face when you click **Download**, when
+you run setup, and once by itself on the first start of a new copy (see *The model
+that comes by itself*); Hugging Face then sees your IP address, the file asked for
+and the versions of the download library and of Python, and no account, audio or text. What
+became of that first download is kept in `data/model-download.json`. **Copy transcript**, the paste options and copy-only use the Windows
 clipboard; pasted dictations are excluded from clipboard history.
 
 For desktop compatibility and speech evaluation, use the

@@ -142,17 +142,54 @@ def test_download_progress_counts_partial_files(tmp_path, monkeypatch):
     assert models.downloaded_bytes(tmp_path, "parakeet") == 1000
 
 
+def test_a_partial_download_in_a_long_folder_path_is_counted_and_removed(tmp_path):
+    # The hub library names a partial file with about 110 characters; with the app in a folder
+    # that has a long path the whole is beyond the 260 characters Windows takes without a prefix.
+    root = tmp_path / ("a" * 60) / ("b" * 60)
+    download = models.model_directory(root, "parakeet") / ".cache" / "huggingface" / "download"
+    partial = download / ("x" * 44 + "." + "0" * 64 + ".incomplete")
+    assert len(str(partial)) > 260
+    prefixed = models._beyond_260(partial)
+    __import__("os").makedirs(models._beyond_260(download))
+    with open(prefixed, "wb") as file:
+        file.write(b"x" * 1000)
+    assert models.downloaded_bytes(root, "parakeet") == 1000
+    models.remove(root, "parakeet")
+    assert not models.model_directory(root, "parakeet").exists()
+    assert models.downloaded_bytes(root, "parakeet") == 0
+
+
 def test_download_fetches_only_pinned_files_at_the_pinned_revision(tmp_path, monkeypatch):
     calls = []
-    hub = SimpleNamespace(snapshot_download=lambda **options: calls.append(options))
+    hub = SimpleNamespace(snapshot_download=lambda **options: calls.append(options),
+                          constants=SimpleNamespace(HF_HUB_DISABLE_XET=False))
     monkeypatch.setitem(__import__("sys").modules, "huggingface_hub", hub)
     monkeypatch.setattr(models, "verify", lambda root, model_id: None)
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    monkeypatch.delenv("HF_HUB_DISABLE_XET", raising=False)
     models.download(tmp_path, "whisper_small")
     spec = models.get("whisper_small")
     assert calls[0]["repo_id"] == spec.repository and calls[0]["revision"] == spec.revision
     assert calls[0]["allow_patterns"] == [item.name for item in spec.files]
     assert __import__("os").environ["HF_HUB_OFFLINE"] == "1"
+    # Plain HTTPS, which goes on from a partial file, and never the user's own hub account.
+    assert hub.constants.HF_HUB_DISABLE_XET is True and __import__("os").environ["HF_HUB_DISABLE_XET"] == "1"
+    assert calls[0]["token"] is False
+
+
+def test_a_download_with_wrong_bytes_is_removed_so_the_next_one_fetches_it_again(tmp_path, monkeypatch):
+    directory = install_fake(tmp_path, monkeypatch, "parakeet", corrupt="vocab.txt")
+    noted = directory / ".cache" / "huggingface" / "download" / "vocab.txt.metadata"
+    noted.parent.mkdir(parents=True)
+    noted.write_text("etag", encoding="utf-8")
+    hub = SimpleNamespace(snapshot_download=lambda **options: None,
+                          constants=SimpleNamespace(HF_HUB_DISABLE_XET=False))
+    monkeypatch.setitem(__import__("sys").modules, "huggingface_hub", hub)
+    with pytest.raises(RuntimeError, match=r"checksum mismatch \(vocab.txt\)"):
+        models.download(tmp_path, "parakeet")
+    assert not (directory / "vocab.txt").exists() and not noted.exists()
+    kept = [item.name for item in models.get("parakeet").files if (directory / item.name).is_file()]
+    assert len(kept) == len(models.get("parakeet").files) - 1  # the good files stay
 
 
 def parakeet_with(model):
@@ -504,6 +541,51 @@ def test_gpu_model_is_recommended_only_when_installed_and_usable(tmp_path, monke
     gpus_here(monkeypatch)
     assert models.recommended(tmp_path) == "turbo" and not models.usable("turbo_gpu")
     assert models.usable("parakeet")
+
+
+def test_only_a_gpu_with_known_memory_is_sure_to_run_the_large_model(monkeypatch):
+    need = int(models.get("cohere").size_bytes * 1.2)
+    gpus_here(monkeypatch, gguf=[ARC])
+    assert models.usable("cohere") and models.surely_usable("cohere")
+    gpus_here(monkeypatch, gguf=[("A driver that does not say", 0)])
+    assert models.usable("cohere") and not models.surely_usable("cohere")  # good enough for a click only
+    gpus_here(monkeypatch, gguf=[("Just too small", need - 1)])
+    assert not models.usable("cohere") and not models.surely_usable("cohere")
+    gpus_here(monkeypatch, gguf=[("Just enough", need)])
+    assert models.surely_usable("cohere")
+    gpus_here(monkeypatch)
+    assert not models.surely_usable("cohere") and models.surely_usable("parakeet")
+    gpus_here(monkeypatch, openvino=[("Intel(R) Arc(TM) 140V GPU", 0)])
+    assert models.surely_usable("turbo_gpu")  # no memory rule for the Intel models
+
+
+def test_the_state_of_the_automatic_download_has_a_file_of_its_own(tmp_path):
+    path = tmp_path / "data" / "model-download.json"
+    assert models.download_state(tmp_path) is None and models.download_failures(tmp_path) == 0
+    models.set_download_state(tmp_path, "pending")
+    assert models.download_state(tmp_path) == "pending" and models.download_failures(tmp_path) == 0
+    assert not (tmp_path / "data" / "settings.json").exists()  # the settings stay readable by older versions
+    assert not list(path.parent.glob("*.partial"))
+    models.set_download_state(tmp_path, "pending", 2)
+    assert models.download_failures(tmp_path) == 2
+    for state in models.DOWNLOAD_STATES:
+        models.set_download_state(tmp_path, state)
+        assert models.download_state(tmp_path) == state
+    with pytest.raises(ValueError):
+        models.set_download_state(tmp_path, "later")
+    assert models.download_state(tmp_path) == models.DOWNLOAD_STATES[-1]
+    # A file that cannot be read, or one about another model, counts as no state at all.
+    for text in ("", "not json", "[]", '{"state": "pending"}', '{"model": "turbo", "state": "pending"}',
+                 '{"model": "cohere", "state": "soon"}', '{"model": "cohere", "state": "pending", "failures": "x"}'):
+        path.write_text(text, encoding="utf-8")
+        assert models.download_failures(tmp_path) == 0
+        assert models.download_state(tmp_path) == ("pending" if text.endswith('"x"}') else None)
+
+
+def test_the_automatic_model_is_the_best_one_and_is_not_in_the_release(tmp_path):
+    spec = models.get(models.AUTOMATIC)
+    assert models.PREFERENCE[0] == models.AUTOMATIC and spec.needs_gpu and spec.engine == "gguf"
+    assert spec.size_bytes > 2_000_000_000  # too large for the release ZIP: that is why it is fetched
 
 
 def test_gpu_question_is_asked_once_in_a_separate_process(monkeypatch):

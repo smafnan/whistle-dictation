@@ -141,9 +141,11 @@ text.
   (both need a GPU with a Vulkan driver), then Whisper on the Intel GPU, then the
   CPU models, Whisper large-v3-turbo first. Setup downloads Nano when it finds a GPU
   with a Vulkan driver and Whisper for the Intel GPU when it finds an Intel GPU; the
-  full Cohere Transcribe 2 (2.35 GB) is downloaded in **Settings → Models**. So a
-  fresh install on an Intel Arc laptop starts with Nano, and this laptop, where the
-  full model is installed, with Cohere Transcribe 2.
+  full Cohere Transcribe 2 (2.35 GB) is fetched by the app on its first start where
+  the graphics driver reports enough memory for it (since 0.8.1), and is a download
+  in **Settings → Models** otherwise. So a fresh install on an Intel Arc laptop
+  starts with Nano and moves to Cohere Transcribe 2 when that has arrived, and this
+  laptop, where the full model is installed, starts with Cohere Transcribe 2.
 - **Nano against the previous default.** Through the speech worker Nano answers in
   about a third to a half of the time Whisper on the Intel GPU needs (0.08 against
   0.22 s at 3 seconds, 0.14 against 0.28 s at 8 seconds, 0.19 against 0.36 s on
