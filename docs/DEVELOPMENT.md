@@ -43,7 +43,8 @@ local pinned `models/` layout; use setup or the explicit download command.
 | `src/whistle/theme.py` | Colour palettes (dark and light) and the stylesheet built from them |
 | `src/whistle/motion.py` | The frame clock and the springs every animation uses; switches motion off for tests and for Windows' reduced-motion setting |
 | `src/whistle/plate.py` | The plate of sand that fills the window: grain simulation, clearings for what stands on it, shapes the sand is asked to draw, and its widget |
-| `src/whistle/brand.py` | The mark (a W that is a standing wave, and a full stop): geometry, the three cuts by size, the icon |
+| `src/whistle/brand.py` | The mark of the Sand design (a W that is a standing wave, and a full stop): geometry, the three cuts by size, the icon |
+| `src/whistle/designs/` | The four designs. `base.py` says what a design is; `chrome.py`, `departures.py`, `terminal.py` and `sand.py` are the designs; `kit.py`, `marks.py` and `metal.py` hold what they share |
 | `src/whistle/widgets.py` | Self-painted controls: buttons, checkboxes, the string that is the navigation and the tabs, key cap, counting numbers, history rows, page fade, title-bar tint |
 | `src/whistle/session.py` | State transitions, request identity, and stale-result rejection |
 | `src/whistle/audio.py` | Bounded microphone capture, resampling, silence handling, and segmentation |
@@ -200,9 +201,11 @@ the language to the model.
 
 ## See the interface without a desktop session
 
-`scripts\preview.py` renders `docs/app-preview.png` on Qt's offscreen platform and
-steps the animation clock by hand, past the opening in which the sand draws the
-mark, so the picture shows the window as it looks in use. Set `WHISTLE_MOTION=off` to run the app itself without animation; turning
+`scripts\preview.py` renders one picture of the home page for each design,
+`docs/design-<name>.png`, on Qt's offscreen platform, and copies the picture of the
+design a new copy starts in to `docs/app-preview.png`. It steps the animation clock
+by hand, in Sand past the opening in which the sand draws the mark, so the pictures
+show the window as it looks in use. Name designs after the script to render only those. Set `WHISTLE_MOTION=off` to run the app itself without animation; turning
 off *Animation effects* in Windows does the same.
 
 ## Build the portable application
@@ -238,8 +241,9 @@ build, or copies the files where a hard link cannot be made. `PackageRelease.ps1
 leaves those models out of the release ZIP.
 
 The executable's icon is `assets/whistle.ico`, named in the spec. It is generated
-from the same drawing as the tray icon (`ui.icon_pixmap`). After changing that
-drawing, write the file again and rebuild:
+from the mark of the design a new copy starts in (`designs.DEFAULT`), the same
+drawing the tray icon uses in that design. After changing that drawing or the
+default design, write the file again and rebuild:
 
 ```powershell
 $env:PYTHONPATH = "src"

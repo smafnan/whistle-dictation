@@ -1,6 +1,6 @@
 # User guide
 
-This guide covers Whistle `v0.7.0`. For installation, start with the
+This guide covers Whistle `v0.8.0`. For installation, start with the
 [repository README](../README.md). This release is an experimental Windows tray
 application; test your microphone and intended text fields before relying on it
 for daily use.
@@ -20,16 +20,44 @@ If the tray icon is hidden, look in the notification area's overflow menu.
 
 ### The window
 
-A string runs across the top of the window. **Home** and **History** are on its
-left; **Settings**, **Quick check** and **Compare models** on its right. The string
-swings in a loop under the page you are on.
+Across the top of the window is the navigation. **Home** and **History** are on
+its left; **Settings**, **Quick check**, **Compare models** and **Design** on its
+right.
 
-Below the string the window is a plate of sand, and your key stands in the middle
-of it. Under the plate are the status, your last dictation and four figures: words
-today, words so far, words a minute and minutes saved. On the
-History page, and while the first-run guide is shown, the plate is a narrow ribbon.
+The home page shows your key and what to do with it, what the app is doing, your
+last dictation and four figures: words today, words so far, words a minute and
+minutes saved. On the History page, and while the first-run guide is shown, the
+upper part of the window is a narrow ribbon that still shows what the app is doing.
+
+### Designs
+
+Whistle comes in four designs. A design is the whole look: the window, the
+overlay, the buttons, the tray icon and the mark. Everything works the same in
+each of them.
+
+| Design | What you see |
+| --- | --- |
+| **Sand** | Gold sand on a night plate, arranged by your voice; see below. The only design with a light appearance. A new copy starts in this design, and a copy from version 0.7.0 keeps it |
+| **Chrome** | One word in polished chrome on a pale floor says what the app is doing: *speak.*, *listening*, *writing*, *written.* The pointer turns the light on the metal, and the floor glows red while the microphone is on |
+| **Departures** | A split-flap board. Your key, the state and your last dictation are set in flaps that turn over letter by letter; a lamp says *Your key*, *On air*, *One moment*, *Done* or *Attention* |
+| **Terminal** | An airport sign in emerald with white pictograms: your key in very large letters, a plate for each state and small signs for what the key does |
+
+To change the design, click **Design** in the navigation and pick one (the list
+marks the one in use), or use **Design** in the tray menu, or **Settings → Output
+→ Design**. The window, the
+overlay and the tray icon change at once, and the choice is remembered. The design
+cannot be changed while a dictation is running.
+
+In Chrome, Departures and Terminal the last dictation on the home page is part of
+the picture and cannot be selected there; **History** has the text to select and
+copy. If you turn off **Animation effects** in Windows, every design shows its
+states without animation.
 
 ### The plate of sand
+
+This is the **Sand** design. A string runs across the top of the window and swings
+in a loop under the page you are on. Below it the window is a plate of sand, and
+your key stands in the middle of it.
 
 A pure tone makes sand on a vibrating plate settle along the lines that stand
 still, and that is what the plate shows. Once after each start, the first time the
@@ -169,13 +197,17 @@ another language ticked.
 
 ### The overlay
 
+The overlay is a small pill over your other windows. Each design has its own: a
+chrome capsule, a row of flaps, a green sign, or a dark pill with grains of sand.
+The words and their meaning are the same in all four.
+
 | Overlay | Meaning |
 | --- | --- |
-| Gold grains that follow your voice, **Listening** | Recording while you hold the key |
-| Ice-blue grains, **Hands-free** | Recording until you press the key again |
-| A wave running along the grains, **Writing…** | Transcribing, or polishing with AI |
-| Green tick, **Inserted** | The text was sent to the field |
-| Red, **Not inserted** | Nothing could be written; see *Recover a transcript* |
+| A level that follows your voice, **Listening** | Recording while you hold the key |
+| The same in another colour, **Hands-free** | Recording until you press the key again |
+| A moving level, **Writing…** | Transcribing, or polishing with AI |
+| A tick, **Inserted** | The text was sent to the field |
+| A warning, **Not inserted** | Nothing could be written; see *Recover a transcript* |
 
 **Settings → Output → Recording overlay** puts it at the bottom or top of the
 screen, hides it, or places it beside the text cursor. Only applications that
@@ -337,6 +369,7 @@ Double-click the tray icon to open the app. Right-click it to access its menu.
 | **Copy last transcript** / **Copy transcript** | Replace the clipboard with the selected transcript |
 | **Clear transcript** / **Clear all** | Remove all history entries |
 | **Settings** | Change settings while the app is not recording or processing |
+| **Design** | Choose Chrome, Departures, Terminal or Sand; see *Designs* |
 | **Retry engine** | Start a fresh recognition worker after an engine error |
 | **Quit** | Stop the microphone, unregister shortcuts, restore the clipboard and speakers, and close |
 
@@ -388,6 +421,9 @@ A second launch controls the running copy instead of opening another one:
 | `Whistle.exe --cancel` | Cancel the current dictation |
 | `Whistle.exe` | Show the running app's window |
 
+`Whistle.exe --design chrome` (or `departures`, `terminal`, `sand`) starts the app
+in that design; it has no effect on a copy that is already running.
+
 In a source installation use `.\.venv\Scripts\python.exe -m whistle`
 with the same flags. If the app is not running, `--toggle` starts it and begins
 dictating. Only your Windows user account can send these commands.
@@ -418,7 +454,8 @@ starts.
 | Output | After inserting | Off | Or Enter / Ctrl+Enter |
 | Output | Sound, volume | Off, Chime, 60 | Chime, Pop, Soft, or your own `data/sounds/custom-start.wav` and `custom-stop.wav` (16-bit PCM) |
 | Output | Recording overlay | Bottom | Bottom, top, beside the text cursor, or hidden |
-| Output | Appearance | Dark | Or light, or match Windows. In the light theme the plate shows dark sand on a pale ground; the overlay is dark in every theme |
+| Output | Design | Sand | Or Chrome, Departures, Terminal; see *Designs* |
+| Output | Appearance | Dark | Shown for the Sand design only: or light, or match Windows. In the light theme the plate shows dark sand on a pale ground; the overlay is dark in every theme |
 | AI | AI clean-up and its options | Off | See *AI clean-up* |
 | Models | Downloads, **Use this model** | — | See *Choosing and downloading models* |
 | Advanced | History size, save history text | 5, off | See *History* |
@@ -488,7 +525,9 @@ portable executable; [settings.example.json](../settings.example.json) shows the
 schema. An advanced `inference_timeout_seconds` field (default 300, range 15–600)
 is available only in the file. Quit the app before editing it by hand, keep a
 backup, and use valid JSON; unknown fields and invalid values are rejected. Files
-from older versions load with the new options at their defaults. Besides your own
+from older versions load with the new options at their defaults. A file saved by
+this version has the field `design`, which version 0.7.0 and older do not know: they
+refuse to start with it, so remove that line before going back. Besides your own
 saves, the app writes only `recognizer` and `automatic_model` by itself: when a
 GPU model it picked has run, and after it had to move on from a model that could
 not start. `automatic_model` is true while a model the app picked has not run yet.

@@ -18,9 +18,10 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import brand, models
+from . import brand, designs, models
 from .audio import input_devices
 from .config import Settings
+from .designs import Facts, PillFacts
 from .keyhook import canonical_shortcut, capture_key, is_single_key, key_from_vkey, parse_key
 from . import motion
 from .plate import Plate
@@ -53,7 +54,7 @@ class LevelMeter(QWidget):
 
     GRAINS = 26
 
-    def __init__(self):
+    def __init__(self, palette=None):
         super().__init__()
         self.setFixedSize(66, 28)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -62,8 +63,10 @@ class LevelMeter(QWidget):
         self._phase = 0.0
         self._tick = 0.0  # 0: a row of grains, 1: the grains have formed a tick
         self.mode = "level"  # "level", "dots" or "check"
-        self.color = QColor(DARK.accent)
-        self.rest = QColor(DARK.border_strong)
+        palette = palette or DARK  # the pill is night in every theme; a dialog may stand on other ground
+        self.color = QColor(palette.accent)
+        self.rest = QColor(palette.border_strong)
+        self.alarm = QColor(palette.danger)  # too loud
         # Every grain swings at its own pace, so the ribbon looks like sand and not like a drawn curve.
         self._pace = [5.0 + 6.0 * ((index * 7919) % 97) / 97 for index in range(self.GRAINS)]
         self._start = [math.tau * ((index * 104729) % 89) / 89 for index in range(self.GRAINS)]
@@ -103,7 +106,7 @@ class LevelMeter(QWidget):
         painter.setPen(Qt.PenStyle.NoPen)
         width, middle = self.width(), self.height() / 2
         reach = middle - 3.0
-        lit = QColor(DARK.danger) if self._clipping and self.mode == "level" else self.color
+        lit = self.alarm if self._clipping and self.mode == "level" else self.color
         tick = self._tick if motion.clock().enabled else (1.0 if self.mode == "check" else 0.0)
         for index in range(self.GRAINS):
             along = index / (self.GRAINS - 1)
@@ -129,8 +132,10 @@ class LevelMeter(QWidget):
 class Indicator(QWidget):
     """The floating pill: quiet, never focused, placed by the text cursor or at a screen edge.
 
-    It floats over other applications, so it is always dark, whatever theme the windows
-    use. `activity` reports what it is showing, so the window's plate can show the same.
+    It floats over other applications, so the sand design keeps it dark, whatever theme the
+    windows use. A design with a pill of its own (`designs.PillLook`) paints all of it from
+    `facts()`; the label, the meter and the badge then only hold what there is to show.
+    `activity` reports what the pill is showing, so the window can show the same.
     """
 
     activity = Signal(str)  # "listening", "handsfree", "working", "done", "problem" or "idle"
@@ -157,6 +162,8 @@ class Indicator(QWidget):
         self.chip.setFixedHeight(20)
         self.chip.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.chip.hide()
+        self._chip_on = False
+        self._meter_on = True
         self.meter = LevelMeter()
         layout = QHBoxLayout(self)
         layout.setContentsMargins(18, 0, 18, 0)
@@ -182,9 +189,36 @@ class Indicator(QWidget):
         self._last_frame = 0.0
         self._announced = "idle"
 
+    def facts(self) -> PillFacts:
+        """What is on show, for a design that paints the pill."""
+        meter, moving = self.meter, motion.clock().enabled
+        return PillFacts(text=self.label.text(), state=self.state, mode=meter.mode, meter=self._meter_on,
+                         level=meter._level, clipping=meter._clipping, phase=meter._phase if moving else 0.0,
+                         tick=meter._tick if moving else (1.0 if meter.mode == "check" else 0.0),
+                         chip=self.chip.text() if self._chip_on else "")
+
+    def _sync_parts(self) -> None:
+        """The pill's own label, meter and badge are on show only while it draws itself."""
+        own = designs.active().pill is None
+        self.label.setVisible(own)
+        self.meter.setVisible(own and self._meter_on)
+        self.chip.setVisible(own and self._chip_on)
+
+    def restyle(self) -> None:
+        """Another design is on: wear its pill."""
+        self._sync_parts()
+        if self.isVisible():
+            self._fit()
+        self.update()
+
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        look = designs.active().pill
+        if look is not None:
+            look.paint(painter, QRectF(self.rect()), self.facts())
+            painter.end()
+            return
         rect = QRectF(self.rect()).adjusted(2.5, 2.5, -2.5, -2.5)
         round_ = rect.height() / 2
         ground = QLinearGradient(rect.topLeft(), rect.bottomLeft())
@@ -255,7 +289,8 @@ class Indicator(QWidget):
         """The small badge: the language just written, or the languages being listened for."""
         changed = (code or "").upper() != self.chip.text()
         self.chip.setText((code or "").upper())
-        self.chip.setVisible(bool(code))
+        self._chip_on = bool(code)
+        self._sync_parts()
         if changed and self.isVisible():
             self._fit()
 
@@ -269,7 +304,8 @@ class Indicator(QWidget):
         """
         self.label.setText(text)
         self.set_state(state or ("listening" if meter else "info"))
-        self.meter.setVisible(meter or self.state in ("working", "done"))
+        self._meter_on = meter or self.state in ("working", "done")
+        self._sync_parts()
         if not meter:
             self.meter.set_level(0.0)
         self.set_language(language)
@@ -306,8 +342,16 @@ class Indicator(QWidget):
             self._fit()
 
     def _fit(self) -> None:
-        self.layout().activate()
-        self.setFixedWidth(max(150, min(620, self.sizeHint().width() + 8)))
+        look = designs.active().pill
+        if look is not None:
+            facts = self.facts()
+            width = max(150, min(620, look.width(facts)))
+            self.setFixedWidth(width)
+            self.setFixedHeight(look.height(facts, width))
+        else:
+            self.setFixedHeight(48)
+            self.layout().activate()
+            self.setFixedWidth(max(150, min(620, self.sizeHint().width() + 8)))
         if self._screen is not None:
             self._place(self._screen, self._anchor)
 
@@ -384,6 +428,25 @@ class _PracticeBox(QPlainTextEdit):
         return hint
 
 
+def _dialog_meter() -> LevelMeter:
+    """The level row of a dialog. Sand keeps its night row in both themes; another design's row wears its colours."""
+    return LevelMeter(None if designs.active().appearances else _theme.active())
+
+
+class _Foot(QWidget):
+    """The last line of the window under the first-run guide, drawn by the design in use (Design.paint_foot)."""
+
+    def __init__(self, host):
+        super().__init__()
+        self.host = host
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
+        designs.active().paint_foot(painter, QRectF(self.rect()), self.host.facts())
+        painter.end()
+
+
 class _Dialog(QDialog):
     """A dialog whose title bar takes the colour of its page."""
 
@@ -438,6 +501,11 @@ class MainWindow(QMainWindow):
     and above the first-run guide, and the sand is squeezed or poured out as it does.
     Until the guide is finished the home page shows it in place of the key and the
     figures: the key, the languages and a box to try dictation in.
+
+    That is the sand design. Any other design brings a painted scene (`designs.Scene`) that
+    takes the plate's place: at home it is the whole page and the three buttons stand in it;
+    above the history and the guide it is a ribbon. The window keeps every word and control
+    either way, and tells the scene what there is to say with `facts()`.
     """
 
     languages_chosen = Signal(list)  # language codes ticked in the first-run guide
@@ -456,15 +524,26 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Whistle")
-        self.setWindowIcon(tray_icon())
+        self.setWindowIcon(designs.active().icon())
         self.resize(980, 720)
         self.setMinimumSize(820, 600)
         self._onboarding = False
+        self._mode = "hold_or_double_tap"
+        self._last_words = 0       # in the last dictation, before it was shortened for this page
+        self.copied = False        # the last dictation was put on the clipboard, not written into a field
+        self.ends = "release"      # how the recording that is on ends: letting go of the key, or a "press"
+        self._escape = True        # Escape cancels a dictation
+        self.activity = "idle"     # what is happening now; the plate or the scene shows it
+        self.scene = None          # the painted home of the design in use; None while the plate is on
+        self._seated = False       # the home page's buttons stand in the scene
         self._opened = False       # the sand has drawn the mark, which it does once
         self._hero_waits = False   # the key is kept back while the sand draws the mark
         self._hero_light = motion.Spring(1.0, stiffness=60, damping=16)
         self._plate_height = motion.Spring(0.0, stiffness=150, damping=21)
         self.stage = _Stage(self._arrange)
+        self.foot = _Foot(self)  # the design's own last line under the first-run guide
+        self.foot.setParent(self.stage)
+        self.foot.hide()
 
         self.nav = StringNav()
         self.nav.setParent(self.stage)
@@ -476,6 +555,8 @@ class MainWindow(QMainWindow):
         self.check_button.setToolTip("Test your key, the microphone and writing into a text field.")
         self.voice_button = self.nav.add_tool("Compare models")
         self.voice_button.setToolTip("Read a few sentences and see which speech model hears you best.")
+        self.design_button = self.nav.add_tool("Design")
+        self.design_button.setToolTip("Choose how Whistle looks.")
 
         self.plate = Plate(self.GRAINS, framed=False)
         self.plate.setParent(self.stage)
@@ -493,16 +574,88 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.stage)
         self.set_onboarding(False)
         self.quitting = False
+        self.keycap.moved.connect(lambda _down: self.refresh())
+        self.wear_design()
 
     # ---- what the application calls -----------------------------------------------------
 
     def show_activity(self, state: str) -> None:
         """What is happening now, drawn by the sand: idle, loading, listening, handsfree, working, done, problem."""
         self.plate.set_state(state)
+        self.activity = self.plate.state
+        if self.scene is not None:
+            self.scene.set_state(self.activity)
 
     def show_level(self, level: float) -> None:
         """Microphone level, 0..1: how hard the voice shakes the plate."""
         self.plate.set_level(level)
+        if self.scene is not None:
+            self.scene.set_level(level)
+
+    def show_status(self, text: str) -> None:
+        """The app's sentence about now."""
+        self.status.setText(text)
+        self.refresh()
+
+    def facts(self) -> Facts:
+        """What the home page says, for a scene to draw. The controls hold the words."""
+        last = self.last_text.text()
+        page = "history" if self.pages.currentIndex() != 0 else "guide" if self._onboarding else "home"
+        return Facts(
+            verb=self.hint_before.text(), key=self.keycap.text(), tail=self.hint_after.text(),
+            hint=self.subtitle.text(), status=self.status.text(), line=self.shortcut.text(),
+            last="" if last == self.LAST_EMPTY else last, last_words=self._last_words, copied=self.copied,
+            figures=tuple((value.text(), value.caption) for value in self.stat_values.values()),
+            privacy_title=self.privacy_title.text().lstrip("● "), privacy=self.privacy.text(),
+            local=self.privacy_title.objectName() == "success", mode=self._mode, pressed=self.keycap.pressed,
+            ends=self.ends, escape=self._escape, page=page)
+
+    def refresh(self) -> None:
+        """Something the home page says has changed: tell the scene, if a design has one on."""
+        if self.scene is not None:
+            self.scene.refresh()
+        self.foot.update()
+
+    def wear_design(self) -> None:
+        """Put on the design in use (designs.active()): its scene takes the plate's place, or gives it back."""
+        design = designs.active()
+        if self.scene is not None:
+            self._seat(False)
+            self.scene.hide()
+            self.scene.setParent(None)
+            self.scene.deleteLater()
+            self.scene = None
+        scene = design.scene(self)
+        if scene is not None:
+            scene.setParent(self.stage)
+            scene.set_state(self.activity)
+            scene.show()
+            self.scene = scene
+        self.plate.setVisible(scene is None)
+        self.status.setVisible(scene is None)  # a scene says the sentence itself, in its ribbon too
+        self.foot_words.setVisible(scene is None)  # and a design with a scene draws the last line (_Foot)
+        self.setWindowIcon(design.icon())
+        self.nav.restyle()
+        self._follow_theme()
+        self._arrange()
+        self.refresh()
+        self._open_with_the_mark()
+
+    def _seat(self, in_scene: bool) -> None:
+        """The home page's buttons stand in the scene while it is the page, and beside the status line otherwise."""
+        if in_scene == self._seated:
+            return
+        self._seated = in_scene
+        for button in (self.cancel_button, self.retry_button, self.preview_button):
+            shown = not button.isHidden()
+            self._now.removeWidget(button)
+            if in_scene:
+                button.setParent(self.scene)
+            else:
+                self._now.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
+            button.setVisible(shown)
+        if self.scene is not None:
+            self.scene.seat((self.preview_button, self.cancel_button, self.retry_button) if in_scene else ())
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -549,6 +702,8 @@ class MainWindow(QMainWindow):
     def _plate_target(self) -> float:
         """How high the plate should be for the page on show."""
         available = max(0, self.stage.height() - self.nav.height())
+        if self.scene is not None:  # the scene is the home page; elsewhere it is a ribbon
+            return float(available if self._hero_wanted() else min(self.scene.RIBBON, available))
         if self.pages.currentIndex() != 0:
             return float(min(self.RIBBON, available))
         if self._onboarding:
@@ -559,7 +714,8 @@ class MainWindow(QMainWindow):
 
     def _arrange(self, animated: bool = False) -> None:
         """Place the string, the plate and the page under it; `animated` slides the plate to its new height."""
-        if animated and motion.clock().enabled and self.isVisible():
+        self._seat(self.scene is not None and self._hero_wanted())
+        if animated and self.scene is None and motion.clock().enabled and self.isVisible():
             self._plate_height.target = self._plate_target()
             motion.clock().add(self._slide)
         else:
@@ -575,9 +731,14 @@ class MainWindow(QMainWindow):
         width, height, top = self.stage.width(), self.stage.height(), self.nav.height()
         plate = max(0, min(round(self._plate_height.value), height - top))
         self.nav.setGeometry(0, 0, width, top)
-        self.plate.setGeometry(0, top, width, plate)
-        self.pages.setGeometry(0, top + plate, width, max(0, height - top - plate))
-        self._clear_the_way()
+        (self.scene or self.plate).setGeometry(0, top, width, plate)
+        guide = self.scene is not None and self._onboarding and self.pages.currentIndex() == 0
+        foot = min(designs.active().FOOT if guide else 0, max(0, height - top - plate))
+        self.foot.setGeometry(0, height - foot, width, foot)
+        self.foot.setVisible(foot > 0)
+        self.pages.setGeometry(0, top + plate, width, max(0, height - top - plate - foot))
+        if self.scene is None:
+            self._clear_the_way()
 
     def _clear_the_way(self, animated: bool = False) -> None:
         """Tell the plate where words stand on it, so that the sand keeps away and draws their edge."""
@@ -600,7 +761,7 @@ class MainWindow(QMainWindow):
         That is when the window first opens, or when the first-run guide is finished. The speech
         model may still be loading; anything else the plate has to show comes first, and then
         there is no mark."""
-        if self._opened or not self.isVisible() or not self._hero_wanted():
+        if self._opened or self.scene is not None or not self.isVisible() or not self._hero_wanted():
             return
         self._opened = True
         if not motion.clock().enabled or self.plate.state not in ("idle", "loading"):
@@ -638,12 +799,15 @@ class MainWindow(QMainWindow):
     def _page_changed(self, _index: int) -> None:
         self._curtain.sweep()
         self._arrange(animated=True)
+        self.refresh()
 
     def _follow_theme(self) -> None:
         palette = _theme.active()
         self.plate.set_day(palette.name == "light", palette.window)
         tint_title_bar(self, palette)
         self.stage.update()
+        if self.scene is not None:
+            self.scene.update()
 
     # ---- the home page ------------------------------------------------------------------
 
@@ -658,7 +822,7 @@ class MainWindow(QMainWindow):
         self.welcome = self._welcome_guide()
         layout.addWidget(self.welcome)
 
-        now = QHBoxLayout()
+        now = self._now = QHBoxLayout()
         now.setSpacing(10)
         words = QVBoxLayout()
         words.setSpacing(2)
@@ -673,6 +837,7 @@ class MainWindow(QMainWindow):
         self.retry_button = _WhenEnabledButton("Retry engine")
         self.preview_button = GlowButton("Test microphone")
         self.preview_button.setObjectName("primary")
+        self.preview_button.setProperty("sign", "mic")  # a pictogram of designs/marks.py for a design that draws one
         for button in (self.cancel_button, self.retry_button, self.preview_button):
             now.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(now)
@@ -710,7 +875,9 @@ class MainWindow(QMainWindow):
         usual.addLayout(column)
         layout.addWidget(self.usual)
 
-        foot = QHBoxLayout()
+        self.foot_words = _clear()
+        foot = QHBoxLayout(self.foot_words)
+        foot.setContentsMargins(0, 0, 0, 0)
         foot.setSpacing(8)
         self.privacy_title = QLabel("● On this PC")
         self.privacy_title.setObjectName("success")
@@ -723,7 +890,7 @@ class MainWindow(QMainWindow):
         note = QLabel("Closing this window keeps dictation in the tray. Use the tray menu to quit.")
         note.setObjectName("faint")
         foot.addWidget(note)
-        layout.addLayout(foot)
+        layout.addWidget(self.foot_words)
         layout.addStretch(1)  # a tall window leaves room below; the words keep their shape
 
         # In a very wide window the words stay this wide, in the middle: lines of text
@@ -812,6 +979,7 @@ class MainWindow(QMainWindow):
         self.welcome_check = GlowButton("Run a quick check…")
         self.welcome_done = GlowButton("Done")
         self.welcome_done.setObjectName("primary")
+        self.welcome_done.setProperty("sign", "check")
         buttons.addWidget(self.welcome_check)
         buttons.addWidget(self.offer, 1)
         buttons.addStretch()
@@ -855,6 +1023,7 @@ class MainWindow(QMainWindow):
         # sand has yet to draw the mark, the plate is at its full height at once, for the mark.
         first = changed and not self._onboarding and not self._opened and self.isVisible()
         self._arrange(animated=changed and not first)
+        self.refresh()
         self._open_with_the_mark()
 
     @property
@@ -890,6 +1059,7 @@ class MainWindow(QMainWindow):
         self.clear_button = GlowButton("Clear all")
         self.rerun_model = Choice()
         self.rerun_model.setMinimumWidth(200)
+        self.rerun_model.setPlaceholderText("No speech model installed")  # shown while the list is empty
         self.rerun_button = GlowButton("Re-transcribe")
         for widget in (self.copy_button, self.delete_button, self.clear_button):
             footer.addWidget(widget)
@@ -910,11 +1080,13 @@ class MainWindow(QMainWindow):
     def show_last(self, text: str) -> None:
         """The home page shows what was last dictated, not whichever history row is selected."""
         text = " ".join(text.split())
+        self._last_words = len(text.split())
         if len(text) > self.LAST_LIMIT:
             text = text[:self.LAST_LIMIT].rsplit(" ", 1)[0] + "…"
         self.last_text.setText(text or self.LAST_EMPTY)
         _restyle(self.last_text, "" if text else "muted")
         self._arrange()  # more or fewer lines of text: the plate takes what is left
+        self.refresh()
 
     def closeEvent(self, event) -> None:
         if self.quitting:
@@ -935,7 +1107,8 @@ class MainWindow(QMainWindow):
         chosen = settings.spoken_languages if settings.language is None else [settings.language]
         for code, box in self.welcome_languages.items():
             box.setChecked(code in chosen)
-        mode = settings.shortcut_mode
+        mode = self._mode = settings.shortcut_mode
+        self._escape = settings.cancel_with_escape
         self.hint_before.setText("Press" if mode == "toggle" else "Hold")
         self.hint_after.setText("and speak.")
         self.subtitle.setText({
@@ -956,6 +1129,7 @@ class MainWindow(QMainWindow):
                              else "Transcript text, never audio, is sent to your AI service.")
         self._follow_theme()
         self._arrange()  # another key or sentence: the clearing follows the words
+        self.refresh()
 
     @staticmethod
     def _is_local(url: str) -> bool:
@@ -968,6 +1142,7 @@ class MainWindow(QMainWindow):
         for key, name in (("today", "words_today"), ("total", "words_total"), ("wpm", "wpm"),
                           ("saved", "minutes_saved")):
             self.stat_values[key].set_number(summary.get(name, 0))
+        self.refresh()
 
     def show_history(self, entries, selected_id: str | None = None) -> None:
         """Fill the list newest first; selection drives the transcript pane."""
@@ -1100,9 +1275,10 @@ class VoiceCheckDialog(_Dialog):
         self.prompt.setObjectName("prompt")
         layout.addWidget(self.prompt)
         controls = QHBoxLayout()
-        self.meter = LevelMeter()
+        self.meter = _dialog_meter()
         self.record_button = GlowButton("Record")
         self.record_button.setObjectName("primary")
+        self.record_button.setProperty("sign", "mic")
         self.redo_button = GlowButton("Record previous again")
         self.compare_button = GlowButton("Compare models")
         controls.addWidget(self.meter)
@@ -1135,6 +1311,7 @@ class VoiceCheckDialog(_Dialog):
         buttons.addButton(GlowButton("Close"), QDialogButtonBox.ButtonRole.RejectRole)
         self.use_button = GlowButton("Use selected model")
         self.use_button.setObjectName("primary")
+        self.use_button.setProperty("sign", "check")
         buttons.addButton(self.use_button, QDialogButtonBox.ButtonRole.AcceptRole)
         self.use_button.setEnabled(False)
         buttons.rejected.connect(self.reject)
@@ -1525,6 +1702,7 @@ class SettingsDialog(_Dialog):
         buttons = QDialogButtonBox()
         self.save_button = GlowButton("Save")
         self.save_button.setObjectName("primary")
+        self.save_button.setProperty("sign", "check")
         buttons.addButton(self.save_button, QDialogButtonBox.ButtonRole.AcceptRole)
         buttons.addButton(GlowButton("Cancel"), QDialogButtonBox.ButtonRole.RejectRole)
         buttons.accepted.connect(self.save)
@@ -1840,13 +2018,25 @@ class SettingsDialog(_Dialog):
                                ("Beside the text cursor, when the app shows it", "caret"),
                                ("Hidden", "off")), settings.overlay)
         form.addRow("Recording overlay", self.overlay)
+        self.design = _combo(tuple((design.label, design.id) for design in designs.every()), settings.design)
+        for index, design in enumerate(designs.every()):
+            self.design.setItemIcon(index, QIcon(design.pixmap(32)))
+            self.design.setItemData(index, design.blurb, Qt.ItemDataRole.ToolTipRole)
+        form.addRow("Design", self.design)
         self.theme = _combo((("Dark", "dark"), ("Light", "light"), ("Match Windows", "system")), settings.theme)
         form.addRow("Appearance", self.theme)
+        self._look_form = form
+        self.design.currentIndexChanged.connect(self._design_changed)
+        self._design_changed()
         page.addLayout(form)
         page.addWidget(_note("The overlay shows the live microphone level and warns when the input "
                              "is very quiet or clipping. It never takes keyboard focus."))
         page.addStretch()
         return area
+
+    def _design_changed(self, *_args) -> None:
+        """Dark and light belong to the designs that have both; the others have one look."""
+        self._look_form.setRowVisible(self.theme, designs.get(self.design.currentData()).appearances)
 
     def _ai_tab(self, settings: Settings) -> QWidget:
         from .postprocess import AI_PRESETS, DEFAULT_AI_PROMPT
@@ -2011,6 +2201,7 @@ class SettingsDialog(_Dialog):
             language=spoken[0] if len(spoken) == 1 else None, spoken_languages=spoken,
             handsfree_pause_ms=self.handsfree_pause.currentData(),
             handsfree_idle_seconds=self.handsfree_idle.currentData(), theme=self.theme.currentData(),
+            design=self.design.currentData(),
             recognizer=self.recognizer.currentData(),
             translate_to_english=self.translate.isChecked(),
             microphone=self.microphone.currentData(),
@@ -2096,7 +2287,7 @@ class SelfTestDialog(_Dialog):
         self._row(layout, "engine", "Speech engine")
         self._row(layout, "key", f"Your key  ·  {key}")
         mic_row = self._row(layout, "microphone", "Microphone")
-        self.meter = LevelMeter()
+        self.meter = _dialog_meter()
         self.listen_button = GlowButton("Listen for 3 seconds")
         mic_row.addWidget(self.meter)
         mic_row.addWidget(self.listen_button)

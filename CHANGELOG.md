@@ -4,6 +4,100 @@ Changes to Whistle are recorded here; until 0.6.0 the app was called Whistle
 Dictation, and the entries of those versions keep that name. Versions follow semantic
 versioning; the 0.x series is an early release while desktop compatibility is evaluated.
 
+## [0.8.0] — 2026-12-23
+
+Four designs to choose from. A design is a whole look: the window, the floating
+pill, the buttons, the key, the navigation, the tray icon and the mark. The app
+starts in **Sand**, the look of 0.7.0, and the three new designs are one click
+away. The speech models and the way dictation works are unchanged.
+
+### Added
+
+- **Chrome.** A pale studio in which one word stands in polished chrome and says
+  what the app is doing: *speak.*, *listening*, *writing*, *written.*, *copied.*,
+  *loading* or *stopped.* The pointer turns the light on the metal, and while the
+  microphone is on, the floor under the word glows red.
+- **Departures.** A split-flap board in a steel frame on brushed aluminium. Your
+  key, the state and your last dictation are set in flaps that turn over letter by
+  letter, and a lamp on the board says *Your key*, *On air*, *One moment*, *Done*
+  or *Attention*.
+- **Terminal.** An airport sign in emerald with white pictograms: your key at
+  gate-number size, a plate for each state, and a row of small signs for what the
+  key does.
+- **Sand**, the window of 0.7.0, unchanged: gold sand on a night plate. A new copy
+  starts in it, and a copy that comes from an older version keeps it.
+- **A switch.** **Design**, at the right end of the navigation, opens the list of
+  the four, with the one in use marked. The tray menu has the same list, and so
+  has **Settings → Output → Design**. The window, the pill and the tray icon change at once and the choice is
+  remembered. The design cannot be changed in the middle of a dictation.
+  `--design <name>` starts the app in a design.
+- **A pill for each design**: a chrome capsule, a row of flaps, a green sign, and
+  the dark pill with grains of sand.
+- **A mark for each design**: a chrome whistle on a graphite tile, a W on a flap
+  with a lamp, a white whistle on emerald, and the W of sand. Each has a second
+  form for the tray while the microphone is on; Chrome's tile turns red. The window
+  and the tray wear the mark of the design in use; the program file wears Sand's,
+  as before.
+
+### Changed
+
+- A dictation that could only be copied is called **Copied** in the three new
+  designs (*copied.* in Chrome, *COPIED · CTRL+V TO PASTE* on the board), not
+  *Written*.
+- The window is told how a recording ends, so that the three new designs say *Press
+  your key to finish* during the microphone test and in hands-free, where no key is
+  held, and *Let go to finish* only while a key is held.
+- The list of models beside **Re-transcribe** says *No speech model installed*
+  when it is empty.
+- A speech engine that has stopped shows as a problem in the window until it runs
+  again, in every design. Before, the window went back to its resting look after a
+  few seconds while the status still said that the engine had stopped.
+- **Appearance** (dark, light, match Windows) belongs to the Sand design. Chrome,
+  Departures and Terminal each have one appearance, and Settings shows the row
+  only while Sand is chosen.
+- `data/settings.json` has a new field, `design`. Files from older versions load
+  with Sand. Version 0.7.0 and older do not know the field and refuse to start
+  with a file that has it (*Unknown settings: design*): remove that line to go back.
+
+### Checked on the development laptop
+
+- **732 automated tests and 19 subtests pass** from source, and Ruff is clean.
+- A packaged copy built from this source into a scratch folder passed the doctor
+  and the offscreen start test in each of the four designs, and its first
+  `settings.json` named Sand.
+
+### Not checked by hand
+
+- Every design was rendered through the real widgets in every state, at 820×600,
+  980×720 and 1500×900, and looked at, together with Settings, Quick check and
+  Compare models. Hover, press and keyboard focus were drawn from simulated events
+  and not tried with a real pointer or keyboard.
+- Chrome casts its words on a second thread on a real screen. That path ran in
+  the tests on Qt's offscreen platform only.
+
+### Developer notes
+
+- `src/whistle/designs/`: `base.py` (what a design is: `Design`, `Scene`,
+  `PillLook`, `NavLook`, the `Facts` a scene is given), one module per design, and
+  `kit.py`, `marks.py` and `metal.py` for what they share. `designs.use(name)`
+  chooses, `designs.active()` is what the window, the pill and the controls ask.
+- One `MainWindow` and one `Indicator` serve all four. A design that gives a
+  `scene` paints the home page itself and seats the window's own buttons in it;
+  Sand gives none and the window draws the plate as before.
+- `scripts/preview.py` writes `docs/design-<name>.png` for each design and copies
+  the default design's picture to `docs/app-preview.png`. `scripts/make_icon.py`
+  writes `assets/whistle.ico` from the default design's mark.
+- A scene builds its words from `Facts`; `base.aside` and `base.line` give the
+  sentence and the model for the status row without repeating what the heading or
+  the picture already say. `Facts.ends` and `Facts.escape` say how a recording ends
+  and whether Escape cancels. A design may draw the last line of the window under
+  the first-run guide (`FOOT`, `paint_foot`), make its pill two lines high
+  (`PillLook.height`) and run the names of the bar to the edges (`NavLook.column`).
+  Buttons name a pictogram for their action in the `sign` property.
+- `tests/test_designs.py` runs every design through every state and window size,
+  checks the contrast of every text pair in each palette, and paints each pill,
+  button, key and navigation. `tests/conftest.py` puts Sand on before each test.
+
 ## [0.7.0] — 2026-12-23
 
 A new name, a mark of its own and a new window. The floating pill, the speech

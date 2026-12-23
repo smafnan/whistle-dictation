@@ -4,6 +4,84 @@ The app is called Whistle; until 0.6.0 it was called Whistle Dictation. In the
 sections below, "the Whistle model", "the Whistle recognizer" and "Whistle
 weights" mean Cactus Whistle, the 17 MB speech model the app took its name from.
 
+## Four designs (0.8.0) — 23 December 2026
+
+**One window, four looks.** There is still one `MainWindow`, one overlay
+(`Indicator`), one Settings dialog and one controller. What changes with the design
+is who paints. `designs.use(name)` chooses a `Design` and `designs.active()` is
+what the window, the pill, the buttons, the key and the navigation ask when they
+paint or measure themselves. The setting is `Settings.design` (`chrome`,
+`departures`, `terminal` or `sand`; a new copy starts in `designs.DEFAULT`).
+
+**What a design gives** (`designs/base.py`). A palette and a style sheet for the
+ordinary Qt widgets; `nav` (how the navigation bar and its names are painted);
+`pill` (the height and width of the overlay and its painting, from `PillFacts`);
+`paint_button`, `button_size` and `paint_keycap`; `mark`, `pixmap` and `icon`;
+and, optionally, `scene(host)`, a widget that paints the upper part of the
+window. Sand returns no scene and hooks nothing: the window then draws the plate
+and its own controls exactly as in 0.7.0.
+
+**Scenes.** A `Scene` is given the state (`idle`, `loading`, `listening`,
+`handsfree`, `working`, `done`, `problem`), the microphone level and a frozen
+`Facts` record with everything it may show: the key and what it does, the status
+sentence, the last dictation and its word count, whether the result was written or
+only copied, the figures and the page. It never reads the window. On the home
+page the scene fills the window below the navigation and the window's own labels
+are hidden; on History and in the first-run guide it is a ribbon (`Scene.RIBBON`
+pixels) above the page. The window's real buttons (cancel, retry, test
+microphone) are seated in the scene by `Scene.seat`, so their behaviour, their
+focus order and the tests that click them do not depend on the design.
+`MainWindow.wear_design` swaps scenes on an open window and hands the buttons
+back when Sand returns.
+
+**State.** `TrayApplication._resting` decides what the window shows while the
+pill is quiet: `loading` while the model loads, `problem` while the engine has
+stopped, otherwise `idle`. The heading for a state comes from `base.title`, which
+says *Copied* instead of *Written* when the text waits on the clipboard.
+
+**Saying a thing once.** A scene shows the state as a picture, so the status row
+beside it must not repeat it. `base.aside` gives the app's sentence without the
+heading and, while the microphone is on, only the way out (*Escape cancels.*);
+`base.line` gives languages and model apart and leaves the model out while the
+sentence names it. How the recording ends is a fact, not a guess from the key's
+mode: the controller sets `MainWindow.ends` to `release` or `press` when a
+recording starts (a microphone test and hands-free end with a press), and scenes
+word their instruction from `Facts.ends`.
+
+**The last line.** Under the first-run guide a design with a scene draws the
+window's last line itself: `Design.FOOT` is its height and `paint_foot` paints it
+into a strip the window keeps at its lower edge (`ui._Foot`). Sand keeps the
+window's own words there. Buttons carry the name of a pictogram for their action
+in the `sign` property (`mic`, `check`); Terminal puts it on the button's plate.
+
+**Chrome.** `metal.py` turns the outline of a word into a relief and lights it
+with a small studio (numpy only). Relief, rim and shadow come from the same
+mask, and the word stands on its floor with a contact shadow and a faint
+reflection. A cast is at most 420,000 pixels and is cached per word. On a real screen it runs on one worker thread and the scene collects it
+with a timer; under the offscreen platform and a hand-driven clock it is cast at
+once. The words that are likely next are cast ahead, the light is re-rendered only
+when it changed and at most about thirty times a second, and a resize recasts once
+the window has held still.
+
+**Departures.** The board is a grid of flaps whose number of columns follows the
+width (21 at 820 pixels, 24 at 980, at most 32). A change of text turns the flaps
+over in a cascade; text is upper-cased, wrapped by words into at most four rows
+and cut with an ellipsis.
+
+**Terminal.** One sign colour, one ink, one night plate and one live colour
+(`SIGN`, `INK`, `NIGHT`, `LIVE`) make the palette; every other colour is mixed
+from them, which is what a recolouring would change. A stopped engine has a
+field of its own (`HALT`), as sign systems keep one colour for warnings.
+
+**Motion.** Every design animates on the shared clock (`motion.py`), so Windows'
+*Animation effects* setting and `WHISTLE_MOTION=off` stop all four the same way,
+and each shows its settled state.
+
+**Marks and icons.** Each design draws its own mark at the icon sizes in
+`base.ICON_SIZES`, with a second version for the tray while recording. The window
+icon and the tray icon follow the design in use; `assets/whistle.ico` is written
+by `scripts/make_icon.py` from the default design's mark.
+
 ## Name, mark and window (0.7.0) — 23 December 2026
 
 **Name.** Everything a user sees says Whistle: `Whistle.exe`, `dist\Whistle`,
@@ -91,7 +169,7 @@ warns at 2 GiB or more. `collect_licenses.py` now also ships
 
 **Icon and taskbar identity.** The executable's icon is `assets/whistle.ico`,
 named in the spec and written by `scripts/make_icon.py` from `ui.icon_pixmap`,
-the drawing the tray icon uses. `system.identify_application` sets the Windows
+the drawing the tray icon uses (since 0.8.0 from the mark of the default design). `system.identify_application` sets the Windows
 AppUserModelID (`Whistle.Dictation` in this version, `Whistle.App` since 0.7.0) before the `QApplication` is created, so the
 app's windows group under its own taskbar icon, also when it runs from source.
 

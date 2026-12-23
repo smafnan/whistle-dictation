@@ -174,10 +174,10 @@ def harness(monkeypatch, tmp_path, qt_application):
     cues = Mock()
     monkeypatch.setattr(app_module, "play_cue", cues)
 
-    def build(*, ready=True, hotkey_override=None):
+    def build(*, ready=True, hotkey_override=None, design="sand"):
         controller = app_module.TrayApplication(
             qt_application, tmp_path, hidden=True, engine=engine, recorder_factory=make_recorder,
-            hotkey_override=hotkey_override,
+            hotkey_override=hotkey_override, design_override=design,
         )
         controllers.append(controller)
         controller.timer.stop()
@@ -2032,9 +2032,101 @@ def test_tray_icon_and_windows_follow_the_chosen_theme(harness):
     controller = harness.build()
     controller._apply_settings(replace(controller.settings, theme="light"))
     assert controller.palette is LIGHT and harness.qt.styleSheet() == stylesheet(LIGHT)
-    assert set(controller._tray_icons) <= {LIGHT.accent, LIGHT.danger, DARK.accent, DARK.danger}
+    assert set(controller._tray_icons) <= {("sand", False), ("sand", True)}
     controller._apply_settings(replace(controller.settings, theme="dark"))
     assert controller.palette is DARK and harness.qt.styleSheet() == stylesheet(DARK)
+
+
+def test_a_new_copy_starts_in_the_default_design_and_the_command_line_can_choose(harness):
+    from whistle import designs, theme
+
+    controller = harness.build(design=None)
+    assert controller.settings.design == designs.DEFAULT == "sand" == controller.design.id == designs.active().id
+    assert controller.palette == controller.design.palette("dark") == theme.active()
+    assert harness.qt.styleSheet() == controller.design.stylesheet(controller.palette)
+    assert controller.window.scene is None and not controller.window.plate.isHidden()  # the window of 0.7.0
+    assert [name for name, action in controller.design_actions.items() if action.isChecked()] == ["sand"]
+    other = harness.build(design="departures")
+    assert other.settings.design == "departures" == other.design.id and other.window.scene is not None
+    assert other.window.plate.isHidden()
+
+
+def test_choosing_a_design_changes_the_window_the_pill_and_the_tray_and_is_remembered(harness, tmp_path):
+    from whistle import designs
+    from whistle.config import load_settings
+
+    controller = harness.build()
+    window, pill = controller.window, controller.indicator
+    window.set_onboarding(False)  # a new copy opens with the first-run guide; this is the everyday page
+    assert controller.design.id == "sand" and window.scene is None
+    assert [action.text().partition("\t")[0] for action in controller.design_menu.actions()] == \
+        [d.label for d in designs.every()]
+    said = window.status.text()
+    for name in ("chrome", "departures", "terminal"):
+        controller.choose_design(name)
+        design = designs.get(name)
+        assert controller.settings.design == name == controller.design.id == designs.active().id
+        assert load_settings(tmp_path / "data" / "settings.json").design == name
+        assert isinstance(window.scene, designs.Scene) and window.plate.isHidden()
+        assert window.preview_button.parent() is window.scene
+        assert controller.palette == design.palette("dark")
+        assert harness.qt.styleSheet() == design.stylesheet(design.palette("dark"))
+        assert [key for key, action in controller.design_actions.items() if action.isChecked()] == [name]
+        # The menu says which one is on in words too: an icon hides the tick of a checked entry.
+        assert [key for key, action in controller.design_actions.items() if action.text().endswith("\tin use")] == [name]
+        assert controller.design_actions[name].font().bold()
+        assert (name, False) in controller._tray_icons
+        assert window.status.text() == said == window.scene.facts.status  # a new look is no news
+        pill.display("Listening", harness.qt.primaryScreen(), meter=True, state="listening")
+        assert pill.height() == design.pill.HEIGHT and pill.label.isHidden()
+        pill.hide()
+    controller.choose_design("sand")
+    assert controller.settings.design == "sand" and window.scene is None and not window.plate.isHidden()
+    assert controller.palette is controller.design.palette("dark")
+    controller.choose_design("no-such-design")  # not a design: nothing changes, nothing is saved
+    assert controller.settings.design == "sand" and controller.design_actions["sand"].isChecked()
+
+
+def test_the_design_cannot_change_in_the_middle_of_a_dictation(harness):
+    controller = harness.build()
+    window = controller.window
+    press(controller)
+    assert controller.session.state == State.RECORDING
+    assert not window.design_button.isEnabled() and not controller.design_menu.isEnabled()
+    controller.choose_design("chrome")
+    assert controller.settings.design == "sand" and window.scene is None
+    assert controller.design_actions["sand"].isChecked() and not controller.design_actions["chrome"].isChecked()
+    controller.cancel()
+    assert window.design_button.isEnabled() and controller.design_menu.isEnabled()
+    controller.choose_design("chrome")
+    assert controller.settings.design == "chrome" and window.scene is not None
+
+
+@pytest.mark.parametrize("name", ["chrome", "departures", "terminal"])
+def test_a_dictation_runs_through_every_state_in_every_design(harness, name):
+    controller = harness.build(design=name)
+    window, scene = controller.window, controller.window.scene
+    assert scene.facts.page == "guide" and scene.buttons == ()  # a new copy opens with the first-run guide
+    window.set_onboarding(False)
+    assert scene.state == "idle" and scene.shown_buttons() == [window.preview_button]
+    assert window.preview_button.text() == "Test microphone" and not window.preview_button.property("stop")
+    controller.toggle(preview=True)
+    assert scene.state == "listening" and window.preview_button.property("stop") is True
+    assert scene.shown_buttons() == [window.preview_button, window.cancel_button]
+    assert (window.preview_button.text(), scene.facts.status) == ("Stop recording", window.status.text())
+    assert not window.grab().toImage().isNull() and not controller.indicator.grab().toImage().isNull()
+    request_id = controller.session.request_id
+    controller.toggle()
+    assert scene.state == "working" and not window.preview_button.property("stop")
+    assert not window.grab().toImage().isNull() and not controller.indicator.grab().toImage().isNull()
+    harness.engine.events.append(result(request_id, "Hello from the test."))
+    controller.tick()
+    assert scene.facts.last == "Hello from the test." and scene.facts.last_words == 4
+    assert scene.shown_buttons() == [window.preview_button]
+    assert not window.grab().toImage().isNull() and not controller.indicator.grab().toImage().isNull()
+    controller.handle_event({"kind": "error", "request_id": None, "message": "Speech engine stopped."})
+    assert scene.state == "problem" and scene.shown_buttons() == [window.preview_button, window.retry_button]
+    assert not window.grab().toImage().isNull()
 
 
 def open_settings(harness, monkeypatch, tmp_path, settings=None):
@@ -2184,6 +2276,50 @@ def test_copy_only_puts_the_text_on_the_clipboard_and_never_types(harness):
     assert "Ctrl+V" in controller.window.status.text() and "Copied" in controller.indicator.label.text()
     assert controller.history.entries[0].note == "copied"
     harness.qt.clipboard().clear()
+
+
+def test_a_dictation_that_was_only_copied_is_not_called_written(harness):
+    from whistle.designs import base
+
+    controller = harness.build(design="chrome")
+    window, scene = controller.window, controller.window.scene
+    window.set_onboarding(False)
+    harness.monkeypatch.setattr(app_module, "send_keys", Mock())
+    controller.settings = replace(controller.settings, insert_method="copy")
+    controller.handle_event(result(begin_processing(controller)))
+    assert window.copied and scene.facts.copied and scene.state == "done"
+    assert base.title("done", scene.facts) == "Copied" and scene._wanted() == "copied."
+    assert not window.grab().toImage().isNull()
+    harness.qt.clipboard().clear()
+    controller.settings = replace(controller.settings, insert_method="type")
+    controller.handle_event(result(begin_processing(controller)))
+    assert not window.copied and not scene.facts.copied and scene.state == "done"
+    assert base.title("done", scene.facts) == "Written" and scene._wanted() == "written."
+
+
+def test_the_window_is_told_how_the_recording_ends(harness):
+    controller = harness.build()
+    window = controller.window
+    press(controller)  # held: letting go ends it
+    assert controller.session.state == State.RECORDING and window.facts().ends == "release"
+    controller.cancel()
+    controller.settings = replace(controller.settings, shortcut_mode="toggle")
+    press(controller)
+    assert window.facts().ends == "press"
+    controller.cancel()
+    controller.settings = replace(controller.settings, shortcut_mode="hold_or_toggle")
+    press(controller)
+    assert window.facts().ends == "release"
+    release(controller, 0.1)  # a tap keeps it recording until the next press
+    assert controller.session.state == State.RECORDING and window.facts().ends == "press"
+    controller.cancel()
+    controller.settings = replace(controller.settings, shortcut_mode="hold_or_double_tap")
+    controller.toggle(preview=True)  # the microphone test is ended by a click or a press, whatever the key does
+    assert controller.session.state == State.RECORDING and window.facts().ends == "press"
+    controller.cancel()
+    controller.settings = replace(controller.settings, cancel_with_escape=False)
+    window.apply_settings(controller.settings)
+    assert not window.facts().escape
 
 
 def test_write_again_shortcut_is_registered_and_follows_the_settings(harness):

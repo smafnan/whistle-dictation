@@ -11,7 +11,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QPoint, QTimer, Signal
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QActionGroup, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from .audio import MicrophoneRecorder
@@ -25,10 +25,8 @@ from .keyhook import KeyHook, is_single_key
 from .session import Session, State
 from .stats import Stats
 from .sidecar import SideRunner
-from . import theme
-from .theme import DARK, palette_for, stylesheet
-from .ui import (Indicator, MainWindow, SelfTestDialog, SettingsDialog, VoiceCheckDialog, pretty_key,
-                 tray_icon)
+from . import designs, theme
+from .ui import Indicator, MainWindow, SelfTestDialog, SettingsDialog, VoiceCheckDialog, pretty_key
 from . import system
 from .postprocess import postprocess
 from .win32 import (KEYEVENTF_KEYUP, GlobalHotkey, NativeError, capture_target, caret_position,
@@ -53,6 +51,17 @@ def setup_logging(root: Path) -> None:
     LOGGER.propagate = False
 
 
+def mark_design_actions(actions: dict, current: str) -> None:
+    """Show which design is in use: heavier words with "in use" at the right, and the checked state."""
+    for name, action in actions.items():
+        on = name == current
+        action.setChecked(on)
+        font = action.font()
+        font.setBold(on)
+        action.setFont(font)
+        action.setText(designs.get(name).label + ("\tin use" if on else ""))
+
+
 class TrayApplication(QObject):
     shortcut_pressed = Signal()
     shortcut_released = Signal(float)
@@ -65,7 +74,7 @@ class TrayApplication(QObject):
 
     def __init__(self, application: QApplication, root: Path, *, hidden: bool = False,
                  engine=None, recorder_factory=MicrophoneRecorder, hotkey_override: str | None = None,
-                 side_engine_factory=None):
+                 side_engine_factory=None, design_override: str | None = None):
         super().__init__()
         self.application = application
         self.root = root
@@ -80,9 +89,9 @@ class TrayApplication(QObject):
             self.settings = replace(self.settings, recognizer=models.recommended(root), automatic_model=True)
         if hotkey_override:
             self.settings = replace(self.settings, hotkey=hotkey_override).validate()
-        self.palette = palette_for(self.settings.theme)
-        theme.use(self.palette)
-        self.application.setStyleSheet(stylesheet(self.palette))
+        if design_override:
+            self.settings = replace(self.settings, design=design_override).validate()
+        self._wear()
         self.session = Session()
         self.engine = engine if engine is not None else EngineService(root)
         self.engine.recognizer = self.settings.recognizer
@@ -93,6 +102,7 @@ class TrayApplication(QObject):
         self._closed = False
         self._settings_open = False
         self._hotkey_error = None
+        self._said = ""  # the sentence about now, as it was last given to set_status
         # Request started by the current shortcut press; only its own release may stop it.
         self._held_request = None
         self._clipped_seen = 0
@@ -119,7 +129,7 @@ class TrayApplication(QObject):
         self.indicator.position = self.settings.overlay
         # Escape is registered only while a dictation can be cancelled (see _sync_cancel_key).
         self.cancel_hotkey = None
-        self._tray_icons: dict[str, object] = {}
+        self._tray_icons: dict[tuple[str, bool], object] = {}  # (design, recording) -> icon
         self.tray = QSystemTrayIcon(self._tray_icon(False), self)
         self.tray.setToolTip("Whistle")
         self.menu = QMenu()
@@ -132,6 +142,19 @@ class TrayApplication(QObject):
         self.clear_action = self.menu.addAction("Clear transcript")
         self.settings_action = self.menu.addAction("Settings…")
         self.retry_action = self.menu.addAction("Retry engine")
+        self.design_menu = QMenu("Design", self.menu)
+        self.design_actions = {}
+        choices = QActionGroup(self.design_menu)
+        for design in designs.every():
+            action = self.design_menu.addAction(QIcon(design.pixmap(32)), design.label)
+            action.setCheckable(True)
+            action.setToolTip(design.blurb)
+            action.triggered.connect(lambda _checked=False, name=design.id: self.choose_design(name))
+            choices.addAction(action)
+            self.design_actions[design.id] = action
+        self.design_menu.setToolTipsVisible(True)
+        self.menu.insertMenu(self.retry_action, self.design_menu)
+        self._sync_design_menu()
         self.menu.addSeparator()
         quit_action = QAction("Quit", self.menu)
         self.menu.addAction(quit_action)
@@ -147,6 +170,7 @@ class TrayApplication(QObject):
         self.window.preview_button.clicked.connect(lambda: self.toggle(preview=True))
         self.window.cancel_button.clicked.connect(self.cancel)
         self.window.settings_button.clicked.connect(self.edit_settings)
+        self.window.design_button.clicked.connect(self._show_design_menu)
         self.window.retry_button.clicked.connect(self.retry)
         self.window.copy_button.clicked.connect(self.copy)
         self.window.clear_button.clicked.connect(self.clear)
@@ -223,15 +247,13 @@ class TrayApplication(QObject):
         self.window.activateWindow()
 
     def set_status(self, message: str) -> None:
+        self._said = message
         if self._hotkey_error:
             message += " Shortcut unavailable — choose another in Settings."
-        self.window.status.setText(message)
+        self.window.show_status(message)
         self.status_action.setText(message)
         if self.indicator.shown == "idle":  # the pill has the say on the plate while it shows something
-            if self.session.state == State.LOADING:
-                self.window.show_activity("loading")
-            elif self.window.plate.state == "loading":
-                self.window.show_activity("problem" if self.session.state == State.ERROR else "idle")
+            self.window.show_activity(self._resting())
         self.tray.setToolTip(f"Whistle · {message[:100]}")
         active = self.session.state in (State.RECORDING, State.PROCESSING)
         ready = self.session.state == State.READY
@@ -239,10 +261,13 @@ class TrayApplication(QObject):
         has_text = bool(self.window.transcript.toPlainText())
         self.window.preview_button.setEnabled(ready or recording)
         self.window.preview_button.setText("Stop recording" if recording else "Test microphone")
+        self.window.preview_button.setProperty("stop", recording)  # a design may draw it as the way out
         self.window.cancel_button.setEnabled(active)
         self.cancel_action.setEnabled(active)
         self.window.settings_button.setEnabled(not active)
         self.settings_action.setEnabled(not active)
+        self.window.design_button.setEnabled(not active)
+        self.design_menu.setEnabled(not active)
         self.window.retry_button.setEnabled(self.session.state == State.ERROR)
         self.retry_action.setEnabled(self.session.state == State.ERROR)
         self.copy_action.setEnabled(has_text)
@@ -250,22 +275,50 @@ class TrayApplication(QObject):
         self.clear_action.setEnabled(has_text)
         self.window.clear_button.setEnabled(has_text)
         self.tray.setIcon(self._tray_icon(recording))
+        self.window.refresh()  # the buttons a scene shows have changed with the state
         self._sync_cancel_key(active)
         if not recording:
             self._locked = False
             self._unmute()
 
+    def _resting(self) -> str:
+        """What the window shows while the pill is quiet: a model that is loading, an engine that has stopped."""
+        return {State.LOADING: "loading", State.ERROR: "problem"}.get(self.session.state, "idle")
+
     def _pill_activity(self, state: str) -> None:
-        """The plate shows what the pill shows, and a model that is still loading while the pill is quiet."""
-        if state == "idle" and self.session.state == State.LOADING:
-            state = "loading"
-        self.window.show_activity(state)
+        """The plate shows what the pill shows, and how the engine is while the pill is quiet."""
+        self.window.show_activity(self._resting() if state == "idle" else state)
 
     def _tray_icon(self, recording: bool):
-        color = DARK.danger if recording else DARK.accent  # the mark stands on the night plate in both themes
-        if color not in self._tray_icons:
-            self._tray_icons[color] = tray_icon(color)
-        return self._tray_icons[color]
+        key = (self.design.id, recording)
+        if key not in self._tray_icons:
+            self._tray_icons[key] = self.design.icon(recording)
+        return self._tray_icons[key]
+
+    # Designs ---------------------------------------------------------------------------
+    def _wear(self) -> None:
+        """Put the chosen design and appearance on everything the palette and the style sheet reach."""
+        self.design = designs.use(self.settings.design)
+        self.palette = self.design.palette(self.settings.theme)
+        theme.use(self.palette)
+        self.application.setStyleSheet(self.design.stylesheet(self.palette))
+
+    def choose_design(self, name: str) -> None:
+        """Wear another design now and remember it. Not while a dictation is running."""
+        busy = self.session.state in (State.RECORDING, State.PROCESSING)
+        if name in designs.ORDER and name != self.settings.design and not busy:
+            said = self._said
+            self._apply_settings(replace(self.settings, design=name))
+            if self.settings.design == name:
+                self.set_status(said)  # a new look is no news about dictation: the sentence stays
+        self._sync_design_menu()
+
+    def _sync_design_menu(self) -> None:
+        mark_design_actions(self.design_actions, self.settings.design)
+
+    def _show_design_menu(self) -> None:
+        button = self.window.design_button
+        self.design_menu.popup(button.mapToGlobal(QPoint(0, button.height() - 8)))
 
     # Overlay ---------------------------------------------------------------------------
     DONE_FLASH_MS = 900
@@ -417,6 +470,7 @@ class TrayApplication(QObject):
     def _lock_hands_free(self) -> None:
         self._locked = True
         self._handsfree_idle = 0.0
+        self.window.ends = "press"
         self.set_status("Hands-free — speak freely. Press the key once to finish, Escape to discard.")
         self._show_listening()
         LOGGER.info("Hands-free locked")
@@ -561,6 +615,7 @@ class TrayApplication(QObject):
             self._tap_request = request  # wait briefly for a second tap
             self._tap_timer.start(int(DOUBLE_TAP_SECONDS * 1000))
         else:
+            self.window.ends = "press"
             self.set_status("Listening — press the shortcut again to stop.")
 
     def _listening_message(self, preview: bool) -> str:
@@ -604,6 +659,7 @@ class TrayApplication(QObject):
             if self.settings.audio_feedback:
                 # After the microphone opened: a readiness cue.
                 play_cue(self.root, "start", self.settings.sound_theme, self.settings.sound_volume)
+            self.window.ends = "press" if preview or self.settings.shortcut_mode == "toggle" else "release"
             self.set_status(self._listening_message(preview))
             if self.settings.mute_while_recording:
                 # Let the start cue finish before muting the speakers.
@@ -1073,6 +1129,7 @@ class TrayApplication(QObject):
                 language = pending.get("language")
                 chip = language if isinstance(language, str) and self._language_chip(self.record_settings) else None
                 LOGGER.info("Dictation %s (%d characters, %s)", how, len(text), self.record_settings.insert_method)
+                self.window.copied = how == "copied"
                 if how == "copied":
                     notes.append("copied")
                     self.set_status("Text copied. Press Ctrl+V where you want it.")
@@ -1397,10 +1454,12 @@ class TrayApplication(QObject):
             self.hotkey = new_listener
             self._hotkey_error = None
         self.settings = new
-        if new.theme != old.theme:
-            self.palette = palette_for(new.theme)
-            theme.use(self.palette)
-            self.application.setStyleSheet(stylesheet(self.palette))
+        if (new.theme, new.design) != (old.theme, old.design):
+            self._wear()
+        if new.design != old.design:
+            self.window.wear_design()
+            self.indicator.restyle()
+        self._sync_design_menu()
         self.window.apply_settings(new)
         self._offer_due = True
         self.indicator.position = new.overlay

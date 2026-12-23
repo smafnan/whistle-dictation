@@ -139,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--doctor", action="store_true", help="Check native engine and microphone devices")
     parser.add_argument("--hidden", action="store_true", help="Start in the tray")
     parser.add_argument("--hotkey", help="Override the shortcut for this launch")
+    parser.add_argument("--design", choices=("chrome", "departures", "terminal", "sand"),
+                        help="Wear this design for this launch")
     parser.add_argument("--smoke-test", action="store_true", help="Offscreen UI/engine test, never record or insert")
     parser.add_argument("--transcribe", type=Path, help="Transcribe a WAV file to stdout without inserting")
     control = parser.add_mutually_exclusive_group()
@@ -248,7 +250,8 @@ def main(argv: list[str] | None = None) -> int:
             from . import models
             threading.Thread(target=models.warm_gpus, name="whistle-gpu-warm-up", daemon=True).start()
         controller = TrayApplication(application, root, hidden=args.hidden or args.smoke_test or bool(verb),
-            hotkey_override=args.hotkey or ("Ctrl+Alt+Shift+F24" if args.smoke_test else None))
+            hotkey_override=args.hotkey or ("Ctrl+Alt+Shift+F24" if args.smoke_test else None),
+            design_override=args.design)
         if not args.smoke_test:
             control_server = ControlServer(controller.remote_command)
             application.aboutToQuit.connect(control_server.close)

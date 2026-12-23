@@ -15,13 +15,20 @@ Whisper large-v3-turbo runs on an Intel GPU or on the CPU, and Parakeet (several
 times faster on a CPU), Whisper small (which can translate) and the compact Cactus
 Whistle model are available in Settings.
 
-**Version 0.7.0 · Experimental · Windows AMD64**
+**Version 0.8.0 · Experimental · Windows AMD64**
 
 [Download Windows release](https://github.com/smafnan/whistle/releases/latest)
 · [User guide](docs/USER_GUIDE.md)
 · [Report an issue](https://github.com/smafnan/whistle/issues)
 
-![Whistle desktop interface](docs/app-preview.png)
+![Whistle in the Sand design: gold sand on a night plate](docs/app-preview.png)
+
+Four designs come with the app. A new copy starts in **Sand**, shown above, and
+**Design** in the window switches to the other three:
+
+| Chrome | Departures | Terminal |
+| --- | --- | --- |
+| ![Chrome: one word in polished chrome](docs/design-chrome.png) | ![Departures: a split-flap board](docs/design-departures.png) | ![Terminal: an airport sign in emerald](docs/design-terminal.png) |
 
 ## What it does
 
@@ -33,14 +40,16 @@ Whistle model are available in Settings.
   Transcribe 2 and Cohere Transcribe 2 Nano on a GPU and Whisper large-v3-turbo on
   an Intel GPU, and **Compare models**, which scores every downloaded model on
   sentences you read.
-- An overlay pill with a live ribbon of grains that shows listening, hands-free,
-  writing and inserted, warns about a quiet or clipping microphone, and never takes
-  focus.
+- An overlay pill that shows listening, hands-free, writing and inserted with a
+  live level, warns about a quiet or clipping microphone, and never takes focus.
 - **Quick check**: tests your key, the microphone, and typing and pasting into a text
   field, and tells you which works on your PC.
-- A window that is a plate of sand: your key stands in the middle of it and your
-  voice arranges the sand around it. A string across the top swings where you are.
-  Dark and light themes; a first-run guide; local statistics (numbers only).
+- Four designs, each with its own window, pill, tray icon and mark: **Sand** (gold
+  sand on a night plate, arranged by your voice, in dark or light), in which a new
+  copy starts, **Chrome** (one word in polished chrome says what the app is doing),
+  **Departures** (a split-flap board that turns your words over letter by letter)
+  and **Terminal** (an airport sign in emerald). A first-run guide; local
+  statistics (numbers only).
 - Measured speed and accuracy of every engine: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 - Personal dictionary with near-miss correction, filler-word removal, exact
   replacements, and optional AI clean-up through a local (Ollama) or online model.
@@ -184,10 +193,11 @@ before copying after partial delivery.
 
 The initial build passed **156 automated tests and 19 subtests**, native model
 diagnostics, synthetic speech recognition, and source/portable startup checks.
-Version 0.6.0 passes **638 automated tests and 19 subtests** from source. Its
-release ZIP was unpacked into an empty folder and checked there: the doctor, the
-offscreen start test, a model download and the transcription of a recorded clip
-all passed. Measurements and what has not been checked by hand are listed in the
+Version 0.8.0 passes **732 automated tests and 19 subtests** from source, and a
+packaged copy built from it passed the doctor and the offscreen start test in
+each of the four designs. The release ZIP of version 0.6.0 was unpacked into an
+empty folder and checked there: the doctor, the offscreen start test, a model
+download and the transcription of a recorded clip all passed. Measurements and what has not been checked by hand are listed in the
 [changelog](CHANGELOG.md): physical key presses, a live microphone, and typing and
 pasting into real applications still need the in-app **Quick check** on your
 desktop.

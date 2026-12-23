@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
-from . import motion, theme
+from . import designs, motion, theme
 from .motion import Motion, Spring, mix
 
 
@@ -64,12 +64,20 @@ class GlowButton(QPushButton):
         self._keyboard = False
         self._motion = Motion(self, hover=Spring(0.0, 300, 30), press=Spring(0.0, 620, 24), light=Spring(0.0, 200, 22))
 
+    @property
+    def keyboard_focus(self) -> bool:
+        """The button has the focus and it came there by the keyboard: it shows a ring."""
+        return self._keyboard and self.hasFocus()
+
     def _palette(self) -> theme.Palette:
         return self.fixed_palette or theme.active()
 
     def sizeHint(self) -> QSize:
         self.ensurePolished()
         metrics = QFontMetricsF(self._font())
+        own = designs.active().button_size(self, metrics.horizontalAdvance(self.text()), metrics.height())
+        if own is not None:
+            return own
         side = 11 if self.objectName() == "ghost" else 19
         return QSize(round(metrics.horizontalAdvance(self.text()) + 2 * side), max(38, round(metrics.height() + 18)))
 
@@ -117,6 +125,9 @@ class GlowButton(QPushButton):
         press = self._motion["press"]
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.fixed_palette is None and designs.active().paint_button(painter, self, hover, press, self._motion["light"]):
+            painter.end()
+            return
         rect = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
         centre = rect.center()
         painter.translate(centre)
@@ -208,6 +219,11 @@ class StringNote(QPushButton):
         hover, chosen = self.hover, self._motion["chosen"]
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        look = designs.active().nav
+        if look is not None:
+            look.paint_note(painter, self, hover, chosen, self._keyboard and self.hasFocus())
+            painter.end()
+            return
         words = QRectF(self.rect()).adjusted(0, 4, 0, -StringNav.LINE - 6)
         if self._keyboard and self.hasFocus():
             painter.setPen(QPen(faded(p.accent, 0.85), 1.3))
@@ -237,6 +253,7 @@ class StringNav(QWidget):
     def __init__(self, packed: bool = False):
         """`packed` keeps the names together at the left, as the tabs of a dialog stand."""
         super().__init__()
+        self._packed = packed
         self.setFixedHeight(self.HEIGHT)
         self._row = QHBoxLayout(self)
         self._row.setContentsMargins(22, 0, 22, 0)
@@ -310,6 +327,8 @@ class StringNav(QWidget):
         for spring in self._plucked.values():
             busy = spring.step(seconds) or busy
         self.update()
+        if designs.active().nav is not None:
+            return busy  # only the string keeps swinging
         window = self.window()
         return busy or (window is not None and window.isActiveWindow())  # nobody is watching: the string rests
 
@@ -320,10 +339,22 @@ class StringNav(QWidget):
             self._motion.set("at", float(box.center().x()))
             self._motion.set("span", float(box.width()))
 
-    def resizeEvent(self, event) -> None:
-        side = max(22, (self.width() - self.WIDTH) // 2)
+    def _sides(self) -> None:
+        """The names keep to the middle of a very wide window, unless the design in use runs them to its edges."""
+        look = None if self._packed else designs.active().nav
+        column, margin = (self.WIDTH, 22) if look is None else (look.column, look.margin)
+        side = max(margin, (self.width() - column) // 2) if column else margin
         self._row.setContentsMargins(side, 0, side, 0)
         self._row.activate()
+
+    def restyle(self) -> None:
+        """Another design is on."""
+        self._sides()
+        self._place()
+        self.update()
+
+    def resizeEvent(self, event) -> None:
+        self._sides()
         super().resizeEvent(event)
         self._place()
 
@@ -343,6 +374,11 @@ class StringNav(QWidget):
         p = theme.active()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        look = designs.active().nav
+        if look is not None:
+            look.paint_bar(painter, self, self._motion["at"], self._motion["span"])
+            painter.end()
+            return
         line = self.height() - self.LINE + 0.5
         moving = motion.clock().enabled
         phase = math.cos(self._time * 5.4) if moving else 1.0
@@ -697,6 +733,8 @@ class OneLine(QLabel):
 class KeyCap(QLabel):
     """The user's own shortcut drawn as a key. It goes down when the real key does."""
 
+    moved = Signal(bool)  # the key went down (True) or came up
+
     def __init__(self, text: str = "", scale: float = 1.0):
         super().__init__(text)
         self.setObjectName("keycap")
@@ -706,8 +744,11 @@ class KeyCap(QLabel):
         self._motion = Motion(self, down=Spring(0.0, 700, 26), hover=Spring(0.0, 280, 28))
 
     def set_pressed(self, pressed: bool) -> None:
+        changed = bool(pressed) != self.pressed
         self.pressed = bool(pressed)
         self._motion.to("down", 1.0 if pressed else 0.0)
+        if changed:
+            self.moved.emit(self.pressed)
 
     def enterEvent(self, event) -> None:
         self._motion.to("hover", 1.0)
@@ -729,6 +770,9 @@ class KeyCap(QLabel):
         down, hover = self._motion["down"], self._motion["hover"]
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if designs.active().paint_keycap(painter, self, down, hover):
+            painter.end()
+            return
         whole = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         large = self.scale > 1.2
         travel = 4.0 * (0.5 + 0.5 * self.scale)  # how far the key goes down

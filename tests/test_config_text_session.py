@@ -194,6 +194,7 @@ def test_older_settings_files_load_with_new_defaults(tmp_path):
     loaded = load_settings(path)
     assert loaded.recognizer == "whistle" and loaded.shortcut_mode == "hold_or_double_tap"
     assert loaded.hotkey == "Ctrl+Alt+Space"  # an existing shortcut is kept
+    assert loaded.design == "sand"  # a copy from before the designs keeps the look it had
 
 
 def test_correction_runs_before_replacements_and_formatting():

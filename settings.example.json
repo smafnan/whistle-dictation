@@ -19,6 +19,7 @@
   "sound_volume": 60,
   "overlay": "bottom",
   "theme": "dark",
+  "design": "sand",
   "onboarded": false,
   "automatic_model": false,
   "cancel_with_escape": true,
