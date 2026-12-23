@@ -137,7 +137,7 @@ CATALOG: dict[str, ModelSpec] = {spec.id: spec for spec in (
             ModelFile("vocabulary.txt", "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913", 459861),
         ), hints=True, translate=True, size_mb=486),
     ModelSpec(
-        "whistle", "Whistle", "whistle", "",
+        "whistle", "Cactus Whistle", "whistle", "",
         "Tiny model (17 MB); fastest to load, least accurate.",
         "7 languages", "Apache-2.0", hints=True, size_mb=17),
 )}

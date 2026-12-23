@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "whistle-dictation"
-version = "0.6.0"
+version = "0.7.0"
 description = "Local Windows dictation with one key: offline Whisper, Parakeet or Cactus Whistle models"
 readme = "README.md"
 license = "MIT"

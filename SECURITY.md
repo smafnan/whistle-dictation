@@ -48,13 +48,17 @@ this independently maintained project.
 - The optional rewrite command runs a program you configure, as your user, with the
   transcript on standard input. Only configure programs you trust.
 - Command-line control uses a local named pipe restricted to the current Windows
-  user and accepts four fixed words (`toggle`, `toggle-ai`, `cancel`, `show`).
+  user and accepts four fixed words (`toggle`, `toggle-ai`, `cancel`, `show`). A
+  fifth word, `version`, is answered with the app's version number and does nothing
+  else; a second launch uses it to tell whether the running copy is an older one.
 - *Start with Windows* (off by default) writes one value under the current user's
-  `Run` key. *Show Whistle Dictation in the Start menu* (off by default) writes one
-  shortcut file, `Whistle Dictation.lnk`, in the current user's Start menu
+  `Run` key. *Show Whistle in the Start menu* (off by default) writes one
+  shortcut file, `Whistle.lnk`, in the current user's Start menu
   `Programs` folder. Both point at this copy of the app and are removed when the
   option is turned off. They are the only two things the app's own code stores
-  outside its own folder. A model download keeps its files and its bookkeeping in
+  outside its own folder. At start the app renames such an entry if version 0.6.0
+  or older left it under the name Whistle Dictation for this same copy, and removes
+  one whose program no longer exists; it does not touch entries of other copies. A model download keeps its files and its bookkeeping in
   the model's folder under `models/`; one download was watched for this, and it
   wrote nothing to the shared Hugging Face cache of the user account.
 - The optional paste methods mark dictations to be excluded from Windows

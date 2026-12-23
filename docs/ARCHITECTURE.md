@@ -1,8 +1,75 @@
-# Whistle Dictation architecture and delivery plan
+# Whistle architecture and delivery plan
+
+The app is called Whistle; until 0.6.0 it was called Whistle Dictation. In the
+sections below, "the Whistle model", "the Whistle recognizer" and "Whistle
+weights" mean Cactus Whistle, the 17 MB speech model the app took its name from.
+
+## Name, mark and window (0.7.0) — 23 December 2026
+
+**Name.** Everything a user sees says Whistle: `Whistle.exe`, `dist\Whistle`,
+`Whistle.spec`, `Whistle-v<version>-windows-x64.zip`, the Start menu shortcut
+`Whistle.lnk`, the `Run` value `Whistle` and the AppUserModelID `Whistle.App`.
+The Python package `whistle_dictation`, the distribution `whistle-dictation` and
+the repository keep their names, and so does the model identifier `whistle` in
+`settings.json`; its label is now *Cactus Whistle*.
+
+**One copy at a time, old or new.** The single-instance lock
+(`Local\WhistleDictation.SingleInstance`) and the control pipe
+(`WhistleDictation.Control.<user>`) keep their old names on purpose, so that
+0.6.0 and 0.7.0 exclude each other: both would otherwise take the same key and
+the same microphone. The pipe answers one new word, `version`, with the running
+version. A copy older than 0.7 does not know the word and closes the connection
+without answering; `control.running_version` returns `""` for that, and
+`__main__` then shows a message that asks the user to quit Whistle Dictation.
+
+**Entries left under the old name.** `system.adopt_old_name` runs once at each
+start, after logging is set up. An old-named `Run` value or Start menu shortcut
+is renamed when it starts this copy (the same `Run.cmd`, or `WhistleDictation.exe`
+in the same folder), removed when its program no longer exists, and left alone
+when it starts another copy that still exists. What it did goes to `app.log`.
+
+**The mark.** `brand.py` draws a W that is a standing wave (`wave_points`: a
+cosine with part of a triangle wave's third harmonic, so the turns stay round and
+the strokes straight) and a full stop. `paint_mark` has two cuts: a bold one
+below 40 pixels, and one from 40 pixels that adds the other end of the swing
+behind the letter. `paint_sand_mark`, from 96 pixels, lays grains where
+`sand_points` says they settle. `icon_pixmap` puts the mark on a rounded night
+plate; the tray icon, the window icon and `assets/whistle.ico` all come from it.
+
+**The window is the plate.** `MainWindow` no longer uses layouts for its three
+parts. `_place` gives the string (`StringNav`), the plate and the page under it
+their rectangles, and a spring (`_plate_height`) moves the border between plate
+and page when the page changes: the plate takes what the home page leaves free,
+84 pixels above the history and 104 above the first-run guide. The key and its
+words (`hero`) are children of the plate, placed in its middle.
+
+**Clearings.** `Plate.set_clearings` takes rounded rectangles in pixels and
+`SandField` keeps the sand out of them: fresh grains never land inside, grains
+inside are swept to the edge, and `settle` (animation off) simply moves them.
+`Plate._line_up` asks about a third of the grains, at most, to lie along the
+edges of the clearings (`SandField.form`), evenly spaced, which is what draws
+the outline of the key's clearing and the line the sand rests on above the
+status. The same `form` draws the mark (`Plate.show_mark`) once after each
+start, the first time the key is on show: `MainWindow._open_with_the_mark` runs
+when the window is first shown and when the first-run guide is finished, and does
+nothing unless the plate is idle or showing that the model is loading. While the
+mark is drawn the plate holds still and strews no fresh sand; any other state
+(listening, a problem) lets go of it on the next frame. Sand that has fallen (the problem state) is let go of.
+
+**Day plate.** In the light theme `Plate.set_day` switches to `DAY_TINTS`: ink
+on a pale ground, with a fainter halo and no pool of light under the pointer.
+The pill does not change.
+
+**String.** `StringNav` paints one string across its width and a standing-wave
+loop under the chosen name; three springs hold where the loop is, how wide it is
+and how disturbed the string is. `StringTabs` puts the same string above a
+stacked widget and answers to the few `QTabWidget` names the app uses, so
+`SettingsDialog.tabs` kept its interface. The string swings only while its
+window is the active one.
 
 ## Portable build, Start menu and model choice (0.6.0) — 22 December 2026
 
-**Portable build.** `Build.ps1` bundles three models: Whistle (17 MB), Cohere
+**Portable build.** `Build.ps1` bundles three models: Cactus Whistle (17 MB), Cohere
 Transcribe 2 Nano (0.53 GB, GPU) and Parakeet TDT 0.6B v3 (0.67 GB, CPU). CPU
 Whisper large-v3-turbo (1.62 GB) is no longer bundled, so that the ZIP stays under
 GitHub's 2 GiB limit for a release file; every other model is downloaded in the
@@ -10,8 +77,8 @@ app under Settings → Models. With the first-start order described below, a fre
 portable copy starts on Nano when the PC has a GPU with a Vulkan driver that fits
 it, and on Parakeet v3 otherwise. PyInstaller empties its output folder, so
 `Build.ps1` first moves the `data` folder and the models of an existing build
-aside to `dist\WhistleDictation.kept` and puts them back afterwards. It refuses
-to run while the app is running from `dist\WhistleDictation`, and while a `.kept`
+aside to `dist\Whistle.kept` and puts them back afterwards. It refuses
+to run while the app is running from `dist\Whistle`, and while a `.kept`
 folder is left over from an interrupted build. `-LocalModels` hard-links, or
 copies, every other model folder of the project's `models\` into the build, for
 use on the development PC without downloading again. `PackageRelease.ps1` still
@@ -24,13 +91,13 @@ warns at 2 GiB or more. `collect_licenses.py` now also ships
 **Icon and taskbar identity.** The executable's icon is `assets/whistle.ico`,
 named in the spec and written by `scripts/make_icon.py` from `ui.icon_pixmap`,
 the drawing the tray icon uses. `system.identify_application` sets the Windows
-AppUserModelID `Whistle.Dictation` before the `QApplication` is created, so the
+AppUserModelID (`Whistle.Dictation` in this version, `Whistle.App` since 0.7.0) before the `QApplication` is created, so the
 app's windows group under its own taskbar icon, also when it runs from source.
 
-**Start menu.** Settings → Advanced → Windows has the checkbox *Show Whistle
-Dictation in the Start menu*. `system.set_start_menu` writes or removes one
+**Start menu.** Settings → Advanced → Windows has the checkbox *Show Whistle in
+the Start menu*. `system.set_start_menu` writes or removes one
 per-user shortcut,
-`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Whistle Dictation.lnk`,
+`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Whistle.lnk`,
 which starts this copy of the app: the executable in a portable build, `Run.cmd`
 from source. `create_shortcut` and `read_shortcut` call the
 shell's `IShellLinkW` and `IPersistFile` through ctypes, with the vtable slots
@@ -59,7 +126,7 @@ that model needs a GPU, ranks above the model in use and is not downloaded;
 otherwise None. While the first-run guide is open, the controller shows it as one
 line (for example "Cohere Transcribe 2 is the most accurate model this PC can
 run.") with a button such as *Download 2.4 GB…*. In the guide the line takes the
-place of the quick-check button, which the sidebar has as well. The button opens
+place of the quick-check button, which the top of the window has as well. The button opens
 Settings on the Models tab (`SettingsDialog(download=…)`) and starts the
 download; when it finishes the model is selected, and Save starts using it. The
 controller works the offer out again after Settings closes and after settings
@@ -255,7 +322,7 @@ numpy: each grain is pulled towards the still lines of the current figure and
 shaken in proportion to the microphone level, and the widget draws them into a
 trail buffer that fades from frame to frame. The plate stops its own frames when
 the window is hidden or the sand is at rest. `widgets.py` holds the controls that
-paint themselves because a style sheet cannot animate: buttons, the rail, the key
+paint themselves because a style sheet cannot animate: buttons, the string, the key
 cap, the counting numbers and the page fade. The overlay reports what it
 shows through one signal, and the controller passes that and the microphone level
 to the plate. Only while the overlay shows nothing does the controller use the

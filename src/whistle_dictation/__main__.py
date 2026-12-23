@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import json
+import logging
 import multiprocessing
 import platform
 import sys
@@ -105,6 +106,25 @@ def download(label: str, action) -> int:
         return 1
 
 
+OLD_COPY = ("The earlier version of this app, Whistle Dictation, is still running. "
+            "Quit it from its tray menu, then start Whistle again.")
+
+
+def hand_over(verb: str | None, tell) -> bool:
+    """Another copy is running: pass it the command, or ask it to show its window.
+
+    A copy from before 0.7 still has the old name. Showing its window would look as if this
+    one had not started, so `tell` gets a sentence that says what to do instead. It is asked
+    twice, so that one lost answer is never taken for an old copy. Returns False when no copy
+    took the command."""
+    from .control import running_version, send_command
+
+    if verb is None and running_version() == "" and running_version() == "":
+        tell(OLD_COPY)
+        return True
+    return send_command(verb or "show")
+
+
 def main(argv: list[str] | None = None) -> int:
     multiprocessing.freeze_support()
     from .models import CATALOG
@@ -174,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
         if send_command(verb):
             return 0
         if verb == "cancel":
-            print("Whistle Dictation is not running; there is nothing to cancel.", file=sys.stderr)
+            print("Whistle is not running; there is nothing to cancel.", file=sys.stderr)
             return 0
     if args.smoke_test:
         import os
@@ -184,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     from .app import TrayApplication, setup_logging
     from .session import State
     from .ui import STYLE
-    from .control import ControlServer, send_command
+    from .control import ControlServer
     from .win32 import NativeError, SingleInstance
 
     from .system import identify_application
@@ -192,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
     identify_application()
     application = QApplication([sys.argv[0]])
     application.setQuitOnLastWindowClosed(False)
-    application.setApplicationName("Whistle Dictation")
+    application.setApplicationName("Whistle")
     application.setStyleSheet(STYLE)
     controller = None
     instance = None
@@ -200,6 +220,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if not args.smoke_test and not QSystemTrayIcon.isSystemTrayAvailable():
             raise RuntimeError("A Windows desktop session with a notification tray is required.")
+        # The lock keeps the name the app had before 0.7, so that a copy from then and this one
+        # never run side by side: both would take the dictation key.
         instance = SingleInstance("Local\\WhistleDictation.Smoke" if args.smoke_test
                                   else "Local\\WhistleDictation.SingleInstance")
         try:
@@ -207,10 +229,18 @@ def main(argv: list[str] | None = None) -> int:
         except NativeError:
             # Already running: hand the command (or "show") to that copy instead.
             instance = None
-            if not args.smoke_test and send_command(verb or "show"):
+            if not args.smoke_test and hand_over(verb, lambda text: QMessageBox.information(None, "Whistle", text)):
                 return 0
             raise
         setup_logging(root)
+        if not args.smoke_test:
+            from .system import adopt_old_name
+            try:
+                for line in adopt_old_name(root):  # entries this copy made while it was called Whistle Dictation
+                    logging.getLogger("whistle_dictation").info("Old name, %s", line)
+            except Exception as exc:  # a leftover entry is never a reason not to start
+                logging.getLogger("whistle_dictation").warning("Old name, entries left as they are: %s",
+                                                               type(exc).__name__)
         if not args.smoke_test:
             # What this computer's GPU can run is asked in the background, so that Settings and
             # the first-run guide never wait for a graphics driver.
@@ -248,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.smoke_test:
             print(str(exc), file=sys.stderr)
         else:
-            QMessageBox.critical(None, "Whistle Dictation could not start", str(exc))
+            QMessageBox.critical(None, "Whistle could not start", str(exc))
         result = 1
     finally:
         if controller:

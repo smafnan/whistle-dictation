@@ -117,6 +117,10 @@ class Spring:
             self.target = float(value)
         self.value, self.velocity = self.target, 0.0
 
+    @property
+    def moving(self) -> bool:
+        return self.value != self.target or self.velocity != 0.0
+
     def step(self, seconds: float) -> bool:
         """Advance; True while it is still moving."""
         if not math.isfinite(seconds):

@@ -51,7 +51,7 @@ def _download(url: str, target: Path, expected: str) -> None:
         return
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_suffix(target.suffix + ".partial")
-    request = urllib.request.Request(url, headers={"User-Agent": "WhistleDictation/0.1"})
+    request = urllib.request.Request(url, headers={"User-Agent": "Whistle"})
     try:
         with urllib.request.urlopen(request, timeout=60) as source, partial.open("wb") as output:
             for block in iter(lambda: source.read(1024 * 1024), b""):
@@ -107,4 +107,4 @@ def verify_runtime(root: Path) -> dict:
             raise RuntimeError("Runtime architecture mismatch. Run Setup.ps1 on this computer.")
         return manifest
     except (OSError, ValueError, KeyError) as exc:
-        raise RuntimeError("Whistle runtime is not ready. Run Setup.ps1 first.") from exc
+        raise RuntimeError("The Cactus Whistle runtime is not ready. Run Setup.ps1 first.") from exc

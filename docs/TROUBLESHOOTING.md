@@ -14,8 +14,10 @@ installation and normal use, see the [README](../README.md) and
 | Runtime is not ready or a checksum mismatch is reported | For a source install, rerun `Setup.ps1` while connected. For portable use, extract a fresh complete release archive. |
 | Permission error creating settings/logs | Move the complete app folder to a directory writable by your account. The app writes `data/` beside its executable or under the source project. |
 | Portable app fails after moving the EXE | Restore the whole release folder, including `_internal/` and `models/`. The executable is not a standalone single-file package. |
-| The Start menu entry points at an old folder | The entry stores the place of the copy that created it. Start the app from its new folder and open **Settings → Advanced → Windows**. **Show Whistle Dictation in the Start menu** is unticked there, because the entry is not this copy's: tick it and save. Do the same for **Start with Windows** if you use it. If you want no entry at all, tick the box and save, then untick it and save: that removes the old one. |
+| The Start menu entry points at an old folder | The entry stores the place of the copy that created it. Start the app from its new folder and open **Settings → Advanced → Windows**. **Show Whistle in the Start menu** is unticked there, because the entry is not this copy's: tick it and save. Do the same for **Start with Windows** if you use it. If you want no entry at all, tick the box and save, then untick it and save: that removes the old one. |
 | Another instance is already running | Use the existing tray icon, or quit that instance before launching again. Only one ordinary app instance is supported in the Windows session. |
+| A message says the earlier version, Whistle Dictation, is still running | Version 0.6.0 and older run under the old name, and only one copy runs at a time. Right-click the old tray icon, choose **Quit**, then start `Whistle.exe` again. |
+| Two Start menu entries, *Whistle* and *Whistle Dictation* | The old entry belongs to a copy of the old version in another folder that still exists. Untick **Show Whistle Dictation in the Start menu** in that copy, or delete that folder and start Whistle once: an entry whose program is gone is removed. |
 | Notification tray unavailable | Run in an interactive Windows desktop session. The tray app is not designed as a headless service. |
 | Engine enters an error state | Use **Retry engine**. If it fails again, inspect the status and run source diagnostics when available. |
 
@@ -48,7 +50,7 @@ can stop if they remain pressed.
 
 ### The key does nothing
 
-Run **Quick check…** from the sidebar and press your key when it asks.
+Run **Quick check** from the top of the window and press your key when it asks.
 
 - If the check never sees the key, something is consuming it before Windows hands it
   on: a keyboard utility, a remapping tool, a game overlay or security software.
@@ -63,7 +65,7 @@ Run **Quick check…** from the sidebar and press your key when it asks.
 ### The text does not appear
 
 - Click into the field and press **Alt+Shift+Z** to write the last dictation again.
-- Run **Quick check…** and use **Test writing**. If typing fails and pasting works
+- Run **Quick check** and use **Test writing**. If typing fails and pasting works
   (or the other way round), choose the working one under **Settings → Output →
   Insert by**. Terminals may need **Ctrl+Shift+V** or **Shift+Insert**.
 - The transcript is always kept under **History**, marked *not inserted*.

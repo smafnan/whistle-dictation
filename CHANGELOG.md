@@ -1,7 +1,73 @@
 # Changelog
 
-Changes to Whistle Dictation are recorded here. Versions follow semantic versioning;
-the 0.x series is an early release while desktop compatibility is evaluated.
+Changes to Whistle are recorded here; until 0.6.0 the app was called Whistle
+Dictation, and the entries of those versions keep that name. Versions follow semantic
+versioning; the 0.x series is an early release while desktop compatibility is evaluated.
+
+## [0.7.0] — 2026-12-23
+
+A new name, a mark of its own and a new window. The floating pill, the speech
+models and the way dictation works are unchanged.
+
+### Changed
+
+- **The app is called Whistle.** The window, the tray, the Start menu entry, the
+  messages and the documentation say Whistle. The program is `Whistle.exe`, the
+  build folder `dist\Whistle`, the build recipe `Whistle.spec` and the release
+  archive `Whistle-v<version>-windows-x64.zip`. The Python package, the command
+  `whistle-dictation` and the repository keep their names.
+- **The window is the plate.** The sand now fills the window from edge to edge,
+  and your key stands in the middle of it, in a clearing whose edge the sand draws.
+  Along the lower edge the sand comes to rest on one line. Below it, on the plain
+  window, are the status, the last dictation and the figures, without boxes. The
+  plate is tall on the home page and becomes a ribbon above the history and above
+  the first-run guide.
+- **A string instead of a sidebar.** One string runs across the top of the window.
+  It swings in a loop under the page you are on, the loop travels when you change
+  page, and the pointer plucks the string under a name. Home and History are on the
+  left; Settings, Quick check and Compare models on the right. Settings uses the
+  same string for its tabs.
+- **The light theme has its own plate**: dark sand on a pale ground. The pill stays
+  dark in both themes.
+- Settings, Quick check and Compare models have no boxed cards any more: their rows
+  are separated by a thin line. The window of the model comparison is titled
+  **Compare models**, and the Settings window **Settings**.
+- The 17 MB model is listed as **Cactus Whistle**, so that it is not taken for the
+  app. Its identifier in `settings.json` is still `whistle`.
+- The Windows AppUserModelID is `Whistle.App`. Windows treats that as a new program:
+  a taskbar pin of Whistle Dictation does not carry over, so pin Whistle again.
+
+### Added
+
+- **A mark.** A W drawn as a standing wave, with a full stop after it: sound,
+  then writing. It is the icon of the program, the window and the tray. Small sizes
+  use a bold cut, medium sizes add the other end of the wave's swing, and large
+  sizes are drawn in grains of sand.
+- **The sand draws the mark** once after each start, the first time the key is on
+  show: when the window first opens (also while the speech model is still loading),
+  or when the first-run guide is finished. It holds the mark for a moment and then
+  makes room for the key. Starting a dictation lets go of the mark at once, and with
+  animation switched off the key is there from the beginning.
+- **Coming from Whistle Dictation.** A Start menu entry or a *Start with Windows*
+  entry that the old name left for this copy of the app is renamed the first time
+  Whistle starts. An entry whose program no longer exists is removed, and an entry
+  of another copy that still exists is left alone. Only one copy runs at a time,
+  old or new: if Whistle Dictation is still running, Whistle says so and asks you to
+  quit it from its tray menu.
+
+### Developer notes
+
+- `brand.py` holds the mark: its geometry, the three cuts and the icon.
+  `scripts/make_icon.py` writes `assets/whistle.ico` from it.
+- `plate.py`: `SandField.clearings` and `form()` (grains asked to lie in a shape),
+  `Plate(framed=False)`, `set_clearings`, `show_mark` and `set_day`.
+- `widgets.py`: `StringNav`, `StringNote` and `StringTabs` replace `NavRail` and
+  `NavButton`; `KeyCap` takes a scale and `StatNumber` an inline form.
+- The single-instance lock and the control pipe keep the names they had
+  (`Local\WhistleDictation.SingleInstance`, `WhistleDictation.Control.<user>`), so
+  that an old and a new copy never run side by side. The pipe answers the new
+  word `version`; a copy older than 0.7 hangs up without answering, which is how
+  Whistle recognises it.
 
 ## [0.6.0] — 2026-12-22
 

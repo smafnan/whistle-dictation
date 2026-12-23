@@ -10,8 +10,8 @@ try {
     if ($Version -notmatch '^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$') {
         throw 'Release version must be a semantic version, such as 0.1.0.'
     }
-    $sourcePath = Join-Path $projectRoot 'dist\WhistleDictation'
-    if (-not (Test-Path -LiteralPath (Join-Path $sourcePath 'WhistleDictation.exe'))) {
+    $sourcePath = Join-Path $projectRoot 'dist\Whistle'
+    if (-not (Test-Path -LiteralPath (Join-Path $sourcePath 'Whistle.exe'))) {
         throw 'Run scripts\Build.ps1 before packaging a release.'
     }
     $manifest = Get-Content -LiteralPath (Join-Path $sourcePath 'models\manifest.json') -Raw | ConvertFrom-Json
@@ -25,7 +25,7 @@ try {
     }
     $releasePath = Join-Path $projectRoot 'releases'
     New-Item -ItemType Directory -Force -Path $releasePath | Out-Null
-    $archivePath = Join-Path $releasePath "WhistleDictation-v$Version-windows-x64.zip"
+    $archivePath = Join-Path $releasePath "Whistle-v$Version-windows-x64.zip"
     $partialPath = $archivePath + '.partial'
     $releasePrefix = [System.IO.Path]::GetFullPath($releasePath).TrimEnd('\') + '\'
     foreach ($targetPath in @($archivePath, $partialPath)) {
@@ -61,7 +61,7 @@ try {
                 $skippedModels[$parts[1]] = $true
                 continue
             }
-            $entryName = 'WhistleDictation/' + $relativePath
+            $entryName = 'Whistle/' + $relativePath
             [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
                 $archive, $file.FullName, $entryName, [System.IO.Compression.CompressionLevel]::Optimal
             ) | Out-Null

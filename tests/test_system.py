@@ -63,7 +63,7 @@ def test_autostart_adds_and_removes_one_current_user_run_value():
     assert not system.autostart_enabled(here, registry)
     system.set_autostart(True, system.autostart_command(here), registry)
     assert system.autostart_enabled(here, registry)
-    assert registry.values == {"WhistleDictation": '"C:\\App\\Run.cmd" -Hidden'}
+    assert registry.values == {"Whistle": '"C:\\App\\Run.cmd" -Hidden'}
     system.set_autostart(False, "", registry)
     system.set_autostart(False, "", registry)  # already off: no error
     assert registry.values == {} and not system.autostart_enabled(here, registry)
@@ -83,7 +83,7 @@ windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows short
 
 @windows_only
 def test_a_shortcut_written_by_the_shell_starts_the_given_program(tmp_path):
-    program = tmp_path / "Wörter & Töne" / "WhistleDictation.exe"  # a folder name with spaces and umlauts
+    program = tmp_path / "Wörter & Töne" / "Whistle.exe"  # a folder name with spaces and umlauts
     program.parent.mkdir()
     program.write_bytes(b"MZ")
     shortcut = tmp_path / "menu" / "Programs" / system.SHORTCUT_NAME
@@ -102,9 +102,9 @@ def test_start_menu_entry_points_at_this_copy_and_can_be_removed(tmp_path, monke
     assert system.start_menu_enabled(tmp_path, shortcut)
     assert system.read_shortcut(shortcut) == (str(tmp_path / "Run.cmd"), "")
     monkeypatch.setattr(system.sys, "frozen", True, raising=False)
-    monkeypatch.setattr(system.sys, "executable", str(tmp_path / "WhistleDictation.exe"))
+    monkeypatch.setattr(system.sys, "executable", str(tmp_path / "Whistle.exe"))
     system.set_start_menu(True, tmp_path, shortcut)  # the portable build: the exe itself, replacing the old entry
-    assert system.read_shortcut(shortcut) == (str(tmp_path / "WhistleDictation.exe"), "")
+    assert system.read_shortcut(shortcut) == (str(tmp_path / "Whistle.exe"), "")
     system.set_start_menu(False, tmp_path, shortcut)
     system.set_start_menu(False, tmp_path, shortcut)  # already gone: no error
     assert not system.start_menu_enabled(tmp_path, shortcut)
@@ -126,7 +126,8 @@ def test_a_start_menu_entry_for_another_folder_is_not_this_copys(tmp_path):
 def test_start_menu_entry_lives_in_the_users_own_programs_folder(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path))
     assert system.start_menu_shortcut() == (tmp_path / "Microsoft" / "Windows" / "Start Menu" / "Programs"
-                                            / "Whistle Dictation.lnk")
+                                            / "Whistle.lnk")
+    assert system.start_menu_shortcut(system.OLD_SHORTCUT_NAME).name == "Whistle Dictation.lnk"
     monkeypatch.delenv("APPDATA")
     with pytest.raises(OSError):
         system.start_menu_shortcut()
@@ -136,8 +137,74 @@ def test_start_menu_entry_lives_in_the_users_own_programs_folder(tmp_path, monke
 def test_autostart_command_points_at_exe_or_run_script(tmp_path, monkeypatch):
     assert system.autostart_command(tmp_path) == f'"{tmp_path / "Run.cmd"}" -Hidden'
     monkeypatch.setattr(system.sys, "frozen", True, raising=False)
-    monkeypatch.setattr(system.sys, "executable", "C:\\Apps\\WhistleDictation.exe")
-    assert system.autostart_command(tmp_path) == '"C:\\Apps\\WhistleDictation.exe" --hidden'
+    monkeypatch.setattr(system.sys, "executable", "C:\\Apps\\Whistle.exe")
+    assert system.autostart_command(tmp_path) == '"C:\\Apps\\Whistle.exe" --hidden'
+
+
+# ---- what the app left in Windows while it was called Whistle Dictation -----------------
+
+
+def test_old_startup_entry_of_this_copy_is_renamed(tmp_path):
+    registry = FakeRegistry()
+    (tmp_path / "Run.cmd").write_text("rem", encoding="ascii")
+    registry.values[system.OLD_RUN_VALUE] = f'"{tmp_path / "Run.cmd"}" -Hidden'
+    missing = tmp_path / "no" / "old.lnk"
+    done = system.adopt_old_name(tmp_path, registry, shortcut=tmp_path / "new.lnk", old_shortcut=missing)
+    assert done == ["start with Windows: renamed"]
+    assert registry.values == {system.RUN_VALUE: system.autostart_command(tmp_path)}
+    assert system.autostart_enabled(tmp_path, registry)
+    assert system.adopt_old_name(tmp_path, registry, shortcut=tmp_path / "new.lnk", old_shortcut=missing) == []
+
+
+def test_old_startup_entry_of_the_built_app_follows_the_renamed_program(tmp_path, monkeypatch):
+    registry = FakeRegistry()
+    monkeypatch.setattr(system.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(system.sys, "executable", str(tmp_path / "Whistle.exe"))
+    registry.values[system.OLD_RUN_VALUE] = f'"{tmp_path / system.OLD_PROGRAM}" --hidden'  # the same folder
+    done = system.adopt_old_name(tmp_path, registry, old_shortcut=tmp_path / "none.lnk")
+    assert done == ["start with Windows: renamed"]
+    assert registry.values == {system.RUN_VALUE: f'"{tmp_path / "Whistle.exe"}" --hidden'}
+
+
+def test_old_startup_entry_of_another_copy_is_left_alone_while_that_copy_exists(tmp_path):
+    registry, other = FakeRegistry(), tmp_path / "other" / system.OLD_PROGRAM
+    other.parent.mkdir()
+    other.write_bytes(b"MZ")
+    command = f'"{other}" --hidden'
+    registry.values[system.OLD_RUN_VALUE] = command
+    here = tmp_path / "here"
+    assert system.adopt_old_name(here, registry, old_shortcut=tmp_path / "none.lnk") == []
+    assert registry.values == {system.OLD_RUN_VALUE: command}  # it is that copy's
+    other.unlink()  # that copy was deleted: its entry starts nothing and is cleared away
+    assert system.adopt_old_name(here, registry, old_shortcut=tmp_path / "none.lnk") == [
+        "start with Windows: removed, its program is gone"]
+    assert registry.values == {}
+
+
+@windows_only
+def test_old_start_menu_entry_of_this_copy_is_renamed(tmp_path):
+    old, new = tmp_path / "Programs" / system.OLD_SHORTCUT_NAME, tmp_path / "Programs" / system.SHORTCUT_NAME
+    (tmp_path / "Run.cmd").write_text("rem", encoding="ascii")
+    system.create_shortcut(old, str(tmp_path / "Run.cmd"), folder=str(tmp_path))
+    done = system.adopt_old_name(tmp_path, FakeRegistry(), shortcut=new, old_shortcut=old)
+    assert done == ["Start menu: renamed"]
+    assert not old.exists() and system.start_menu_enabled(tmp_path, new)
+
+
+@windows_only
+def test_old_start_menu_entry_of_another_copy_stays_until_that_copy_is_gone(tmp_path):
+    old, new = tmp_path / "Programs" / system.OLD_SHORTCUT_NAME, tmp_path / "Programs" / system.SHORTCUT_NAME
+    other = tmp_path / "other" / system.OLD_PROGRAM
+    other.parent.mkdir()
+    other.write_bytes(b"MZ")
+    system.create_shortcut(old, str(other), folder=str(other.parent))
+    here = tmp_path / "here"
+    assert system.adopt_old_name(here, FakeRegistry(), shortcut=new, old_shortcut=old) == []
+    assert old.is_file() and not new.exists()
+    other.unlink()
+    assert system.adopt_old_name(here, FakeRegistry(), shortcut=new, old_shortcut=old) == [
+        "Start menu: removed, its program is gone"]
+    assert not old.exists() and not new.exists()
 
 
 def test_guid_structure_matches_uuid_text():
@@ -199,3 +266,80 @@ def test_send_command_reports_when_no_instance_is_running(qt):
     assert control.send_command("show", name=f"WhistleDictationTest.{uuid.uuid4().hex}", timeout_ms=200) is False
     with pytest.raises(ValueError):
         control.send_command("format-disk")
+
+
+def ask_version(name: str) -> str | None:
+    """Ask from another thread, as a second launch would, while this thread runs the server."""
+    outcome = {}
+    worker = threading.Thread(target=lambda: outcome.setdefault("version", control.running_version(name, 3000)))
+    worker.start()
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline and worker.is_alive():
+        QCoreApplication.processEvents()
+        time.sleep(0.005)
+    worker.join(2)
+    settle = time.monotonic() + 0.25  # the server finishes hanging up before the test lets go of it
+    while time.monotonic() < settle:
+        QCoreApplication.processEvents()
+        time.sleep(0.005)
+    return outcome.get("version")
+
+
+def test_running_copy_says_its_version_and_an_old_copy_says_nothing(qt):
+    from whistle_dictation import __version__
+
+    received = []
+    name = f"WhistleDictationTest.{uuid.uuid4().hex}"
+    assert control.running_version(name, 300) is None  # nobody is running
+    server = control.ControlServer(received.append, name=name)
+    try:
+        assert ask_version(name) == __version__
+        assert received == []  # asking is not a command
+    finally:
+        server.close()
+
+    class Before07(control.ControlServer):
+        """A copy from before 0.7 does not know the question: it reads it and hangs up without a word."""
+
+        def _read(self, socket) -> None:
+            socket.read(64)
+            socket.disconnectFromServer()
+
+    old = Before07(received.append, name=name)
+    try:
+        assert ask_version(name) == ""
+    finally:
+        old.close()
+    assert "WhistleDictation" in control.server_name()  # the old name on purpose: one copy at a time, old or new
+
+
+def test_second_launch_names_the_old_copy_or_hands_over_to_the_new_one(monkeypatch):
+    from whistle_dictation import __main__ as main_module
+
+    answers, sent, told = [], [], []
+    monkeypatch.setattr(control, "running_version", lambda *args, **kwargs: answers.pop(0))
+    monkeypatch.setattr(control, "send_command", lambda verb, *args, **kwargs: sent.append(verb) or True)
+
+    answers[:] = ["", ""]  # a copy from before 0.7 hangs up without a word, both times
+    assert main_module.hand_over(None, told.append) is True
+    assert told == [main_module.OLD_COPY] and sent == [] and answers == []
+    assert "Whistle Dictation" in told[0] and "Quit it from its tray menu" in told[0]
+
+    told.clear()
+    answers[:] = ["0.7.0"]  # this version: its window is shown
+    assert main_module.hand_over(None, told.append) is True
+    assert told == [] and sent == ["show"]
+
+    sent.clear()
+    answers[:] = ["", "0.7.0"]  # one lost answer is not an old copy
+    assert main_module.hand_over(None, told.append) is True
+    assert told == [] and sent == ["show"] and answers == []
+
+    sent.clear()
+    answers[:] = []  # a command is passed on without asking who is there
+    assert main_module.hand_over("toggle", told.append) is True
+    assert told == [] and sent == ["toggle"]
+
+    monkeypatch.setattr(control, "send_command", lambda verb, *args, **kwargs: False)
+    answers[:] = [None]  # the lock is held, but nobody answers: the caller reports that
+    assert main_module.hand_over(None, told.append) is False and told == []

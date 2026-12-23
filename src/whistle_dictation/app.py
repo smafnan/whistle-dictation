@@ -26,7 +26,7 @@ from .session import Session, State
 from .stats import Stats
 from .sidecar import SideRunner
 from . import theme
-from .theme import palette_for, stylesheet
+from .theme import DARK, palette_for, stylesheet
 from .ui import (Indicator, MainWindow, SelfTestDialog, SettingsDialog, VoiceCheckDialog, pretty_key,
                  tray_icon)
 from . import system
@@ -121,9 +121,9 @@ class TrayApplication(QObject):
         self.cancel_hotkey = None
         self._tray_icons: dict[str, object] = {}
         self.tray = QSystemTrayIcon(self._tray_icon(False), self)
-        self.tray.setToolTip("Whistle Dictation")
+        self.tray.setToolTip("Whistle")
         self.menu = QMenu()
-        self.open_action = self.menu.addAction("Open Whistle Dictation")
+        self.open_action = self.menu.addAction("Open Whistle")
         self.status_action = self.menu.addAction("Preparing engine…")
         self.status_action.setEnabled(False)
         self.menu.addSeparator()
@@ -232,7 +232,7 @@ class TrayApplication(QObject):
                 self.window.show_activity("loading")
             elif self.window.plate.state == "loading":
                 self.window.show_activity("problem" if self.session.state == State.ERROR else "idle")
-        self.tray.setToolTip(f"Whistle Dictation · {message[:100]}")
+        self.tray.setToolTip(f"Whistle · {message[:100]}")
         active = self.session.state in (State.RECORDING, State.PROCESSING)
         ready = self.session.state == State.READY
         recording = self.session.state == State.RECORDING
@@ -262,7 +262,7 @@ class TrayApplication(QObject):
         self.window.show_activity(state)
 
     def _tray_icon(self, recording: bool):
-        color = self.palette.danger if recording else self.palette.accent
+        color = DARK.danger if recording else DARK.accent  # the mark stands on the night plate in both themes
         if color not in self._tray_icons:
             self._tray_icons[color] = tray_icon(color)
         return self._tray_icons[color]
@@ -348,7 +348,7 @@ class TrayApplication(QObject):
                 listener.stop()
 
     def notice(self, message: str) -> None:
-        self.tray.showMessage("Whistle Dictation", message, QSystemTrayIcon.MessageIcon.Information, 4000)
+        self.tray.showMessage("Whistle", message, QSystemTrayIcon.MessageIcon.Information, 4000)
 
     def close_recorder(self) -> None:
         recorder, self.recorder = self.recorder, None

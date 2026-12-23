@@ -1,6 +1,6 @@
 # User guide
 
-This guide covers Whistle Dictation `v0.6.0`. For installation, start with the
+This guide covers Whistle `v0.7.0`. For installation, start with the
 [repository README](../README.md). This release is an experimental Windows tray
 application; test your microphone and intended text fields before relying on it
 for daily use.
@@ -13,16 +13,29 @@ changes.
 
 ## Start and run the quick check
 
-Open `WhistleDictation.exe` in a portable installation, or `Run.cmd` in a source
+Open `Whistle.exe` in a portable installation, or `Run.cmd` in a source
 installation. You can start dictating as soon as the window appears; if the
 speech model is still loading, your recording is transcribed once it is ready.
 If the tray icon is hidden, look in the notification area's overflow menu.
 
+### The window
+
+A string runs across the top of the window. **Home** and **History** are on its
+left; **Settings**, **Quick check** and **Compare models** on its right. The string
+swings in a loop under the page you are on.
+
+Below the string the window is a plate of sand, and your key stands in the middle
+of it. Under the plate are the status, your last dictation and four figures: words
+today, words so far, words a minute and minutes saved. On the
+History page, and while the first-run guide is shown, the plate is a narrow ribbon.
+
 ### The plate of sand
 
-The dark panel on the home page is a plate of sand. A pure tone makes sand on a
-vibrating plate settle along the lines that stand still, and that is what it
-shows.
+A pure tone makes sand on a vibrating plate settle along the lines that stand
+still, and that is what the plate shows. Once after each start, the first time the
+window shows the key, the sand draws the app's mark, a W with a full stop, and then
+makes room for the key. On a new installation that is when you click **Done** in the
+first-run guide. If you start dictating meanwhile, the key is there at once.
 
 | What you do | What the sand does |
 | --- | --- |
@@ -31,9 +44,9 @@ shows.
 | Dictate hands-free | It turns from gold to ice blue |
 | Wait for the text | The figure travels sideways |
 | Move the pointer over it | The grains move out of the way and run back when it has passed |
-| Something goes wrong | The grains fall, tinted red, and the line on the plate says what happened; then they are thrown back into a figure |
+| Something goes wrong | The grains fall, tinted red, and the status under the plate says what happened; then they are thrown back into a figure |
 
-The key drawn in the headline goes down while you hold your real key. If you turn
+The key drawn on the plate goes down while you hold your real key. If you turn
 off **Animation effects** in Windows (Settings → Accessibility → Visual effects),
 the app shows the same states without animation: the sand stands in its figure,
 and only the level ribbon in the overlay still follows your voice. Nothing is drawn
@@ -55,9 +68,9 @@ use, and that model is not downloaded, the guide shows one more line, for exampl
 starts the download. When it finishes the model is selected; click **Save** to
 start using it. The offer appears only in this guide, never afterwards. The model
 stays available under **Settings → Models**. While the offer is shown it takes the
-place of the guide's quick-check button; use **Quick check…** in the sidebar.
+place of the guide's quick-check button; use **Quick check** at the top of the window.
 
-Click **Quick check…** (in the guide or the sidebar) once on a new computer. It
+Click **Quick check** (in the guide or at the top of the window) once on a new computer. It
 runs four real tests and tells you what to change when one fails:
 
 | Test | What it proves |
@@ -79,7 +92,7 @@ problems.
 
 ## Find the model that understands you best
 
-Click **Compare models…**. Read the five sentences shown, one at a time, with the
+Click **Compare models**. Read the five sentences shown, one at a time, with the
 microphone you dictate with (**Record**, read, **Stop**; **Record previous again**
 redoes one). Then click **Compare models**: every downloaded model transcribes
 your recordings in its own temporary worker, and a table shows the words each got
@@ -256,7 +269,7 @@ you do not use.
 Every downloaded model that this PC can run has a **Use this model** button,
 except the one that is already selected. The button selects the model, the same as
 the **Speech model** list on the General tab, and the model is used after
-**Save**. Each card shows its status:
+**Save**. Each model shows its status:
 
 | Status | Meaning |
 | --- | --- |
@@ -266,7 +279,7 @@ the **Speech model** list on the General tab, and the model is used after
 | Not downloaded | **Download** fetches it |
 | Needs a graphics processor this PC does not have | A GPU model this PC cannot run; no download is offered |
 
-The card of the best model for this PC is marked **Best for this PC**. That is the
+The best model for this PC is marked **Best for this PC**. That is the
 first model this PC can run in the first-start order given below, whether it is
 downloaded or not.
 
@@ -279,7 +292,7 @@ downloaded or not.
 | Parakeet TDT 0.6B v3 (default without a suitable GPU in the portable build) | 0.67 GB | 25 European | Several times faster than Whisper large-v3-turbo on a CPU; detects the language itself |
 | Parakeet TDT 0.6B v2 | 0.66 GB | English | As fast as v3 |
 | Whisper small | 0.49 GB | 99 | Can translate your speech into English text |
-| Whistle | 17 MB | 7 | Tiny and fastest to load, least accurate |
+| Cactus Whistle | 17 MB | 7 | Tiny and fastest to load, least accurate |
 
 The two Cohere models run on the graphics processor and need one with a Vulkan
 driver; they have been tested on an Intel Arc GPU only. Their 14 languages are
@@ -289,7 +302,7 @@ can tick. Setup downloads Nano when it finds a GPU with a Vulkan driver, and the
 Intel-GPU Whisper model when it finds an Intel GPU; an Intel Arc laptop gets both.
 Setup does not fetch the full Cohere Transcribe 2: use its **Download** button.
 
-The portable build comes with three models: Whistle, Nano and Parakeet TDT 0.6B
+The portable build comes with three models: Cactus Whistle, Nano and Parakeet TDT 0.6B
 v3. Whisper large-v3-turbo for the CPU is no longer part of it; download it here,
 like every other model.
 
@@ -302,7 +315,7 @@ the GPU and cannot start there (an untested graphics driver, too little graphics
 memory), it loads the next installed model further down that order, never one
 above it, says so and keeps that one. After that it keeps your choice; change it
 under **Settings → General → Speech model**, with **Use this model** on the Models
-tab, or with **Compare models…**.
+tab, or with **Compare models**.
 
 Parakeet and the Cohere models take no dictionary hints; your dictionary still
 applies through near-miss correction. They cannot translate: **Translate speech
@@ -310,7 +323,7 @@ into English text** (General tab) works with Whisper small only.
 
 The speeds and the accuracy notes above were measured on one laptop with public
 audiobook recordings. The German recordings are old literary German, half of them
-from one novel, so your own results can differ; **Compare models…** shows how each
+from one novel, so your own results can differ; **Compare models** shows how each
 model does with your voice. See [speed and accuracy](BENCHMARKS.md).
 
 ## Tray controls and cancellation
@@ -319,7 +332,7 @@ Double-click the tray icon to open the app. Right-click it to access its menu.
 
 | Control | Behaviour |
 | --- | --- |
-| **Open Whistle Dictation** | Show the main window: home, history, settings, quick check |
+| **Open Whistle** | Show the main window: home, history, settings, quick check |
 | **Cancel dictation** / **Cancel** / Escape | Discard the active recording, transcription or AI step |
 | **Copy last transcript** / **Copy transcript** | Replace the clipboard with the selected transcript |
 | **Clear transcript** / **Clear all** | Remove all history entries |
@@ -335,13 +348,34 @@ Closing the main window hides it while the tray app keeps running. **Settings �
 Advanced → Start with Windows** adds the app to your sign-in programs (current
 user only); it is off by default.
 
-**Settings → Advanced → Windows → Show Whistle Dictation in the Start menu** adds
+**Settings → Advanced → Windows → Show Whistle in the Start menu** adds
 a Start menu entry for your user account; it is off by default too. The entry is
-one shortcut file that opens this copy of the app: `WhistleDictation.exe` in a
+one shortcut file that opens this copy of the app: `Whistle.exe` in a
 portable installation, `Run.cmd` in a source installation. Unticking the box and
 saving removes it. Both boxes are about this copy of the app: they are ticked only
 when the entry starts it. After you move its folder they are unticked, and ticking
 them again and saving points the entries at the new place.
+
+### Coming from Whistle Dictation
+
+Until version 0.6.0 the app was called Whistle Dictation, and its program
+`WhistleDictation.exe`. Version 0.7.0 is the same app under the name Whistle.
+
+1. Quit Whistle Dictation from its tray menu. Only one copy runs at a time, old or
+   new. If the old one is still running when you start `Whistle.exe`, a message
+   says so and nothing else happens.
+2. Extract the new release. To keep your settings, statistics, history and
+   downloaded models, copy the `data` and `models` folders from the old folder into
+   the new one.
+3. Start `Whistle.exe`.
+
+A Start menu entry or a **Start with Windows** entry that Whistle Dictation made
+for the same folder is renamed to Whistle the first time the new version starts
+there. If the old folder is somewhere else and still exists, its entries are left
+alone: untick both boxes in the old version first, or tick them again in the new
+one and delete the old folder. An entry whose program no longer exists is removed.
+If you had pinned Whistle Dictation to the taskbar, unpin it and pin Whistle
+instead: Windows treats the renamed program as a new one.
 
 ## Command line
 
@@ -349,10 +383,10 @@ A second launch controls the running copy instead of opening another one:
 
 | Command | Effect |
 | --- | --- |
-| `WhistleDictation.exe --toggle` | Start or stop dictation, like a tap of the shortcut |
-| `WhistleDictation.exe --toggle-ai` | The same, with AI clean-up for that dictation |
-| `WhistleDictation.exe --cancel` | Cancel the current dictation |
-| `WhistleDictation.exe` | Show the running app's window |
+| `Whistle.exe --toggle` | Start or stop dictation, like a tap of the shortcut |
+| `Whistle.exe --toggle-ai` | The same, with AI clean-up for that dictation |
+| `Whistle.exe --cancel` | Cancel the current dictation |
+| `Whistle.exe` | Show the running app's window |
 
 In a source installation use `.\.venv\Scripts\python.exe -m whistle_dictation`
 with the same flags. If the app is not running, `--toggle` starts it and begins
@@ -384,7 +418,7 @@ starts.
 | Output | After inserting | Off | Or Enter / Ctrl+Enter |
 | Output | Sound, volume | Off, Chime, 60 | Chime, Pop, Soft, or your own `data/sounds/custom-start.wav` and `custom-stop.wav` (16-bit PCM) |
 | Output | Recording overlay | Bottom | Bottom, top, beside the text cursor, or hidden |
-| Output | Appearance | Dark | Or light, or match Windows. The plate of sand and the overlay are dark in every theme |
+| Output | Appearance | Dark | Or light, or match Windows. In the light theme the plate shows dark sand on a pale ground; the overlay is dark in every theme |
 | AI | AI clean-up and its options | Off | See *AI clean-up* |
 | Models | Downloads, **Use this model** | — | See *Choosing and downloading models* |
 | Advanced | History size, save history text | 5, off | See *History* |
@@ -392,7 +426,7 @@ starts.
 | Advanced | Keep the microphone open | Off | Instant start, plus the 0.3 s before the shortcut press |
 | Advanced | Mute speakers while recording | Off | Restored afterwards; speakers you had muted stay muted |
 | Advanced | Start with Windows | Off | Current-user sign-in entry |
-| Advanced | Show Whistle Dictation in the Start menu | Off | Current-user shortcut to this copy of the app |
+| Advanced | Show Whistle in the Start menu | Off | Current-user shortcut to this copy of the app |
 
 A single key can be Right Ctrl, Right Shift, Right Alt, Caps Lock, Pause, Scroll
 Lock, Insert, the Menu key, the Copilot key, Home, End, Page Up, Page Down or F1 to
@@ -414,7 +448,7 @@ Project Atlas
 ```
 
 Each phrase must be non-empty, single-line text of at most 120 characters.
-Dictionary entries bias Whistle and give Whisper a short vocabulary prompt;
+Dictionary entries bias Cactus Whistle and give Whisper a short vocabulary prompt;
 Parakeet and the Cohere models accept no such hint. None of this trains a model.
 
 With **near-miss correction** on, one to three neighbouring words that are spelled
@@ -496,8 +530,8 @@ text. Lost microphone audio also suppresses automatic insertion.
 | `data/app.log` and rotated copies | Operational events, durations, counts and error categories; no speech, transcript, dictionary or window content |
 | `data/sounds/` | Generated sound-cue files, and your own custom cues |
 | `models/` | Downloaded, checksum-verified models and the runtime |
-| `HKCU\...\Run` value `WhistleDictation` | Only if *Start with Windows* is on |
-| `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Whistle Dictation.lnk` | Only if *Show Whistle Dictation in the Start menu* is on |
+| `HKCU\...\Run` value `Whistle` | Only if *Start with Windows* is on |
+| `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Whistle.lnk` | Only if *Show Whistle in the Start menu* is on |
 
 Recognition always runs on this computer. With AI clean-up on, transcript text
 (never audio) goes to the configured server; the default is Ollama on this

@@ -1,5 +1,5 @@
-"""Controls that move: buttons that follow the pointer, a key that goes down, numbers that count,
-ticks that draw themselves and the rows of the history list.
+"""Controls that move: buttons that follow the pointer, a string that swings where you are, a key
+that goes down, numbers that count, ticks that draw themselves and the rows of the history list.
 
 Each control paints itself from the palette in use and owns a few springs (see
 motion.py). State changes at once; the springs only show it, so everything here
@@ -7,17 +7,21 @@ works the same with animation switched off.
 """
 from __future__ import annotations
 
+import math
 import sys
 from collections.abc import Callable
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import (
+    QColor, QFont, QFontMetricsF, QGuiApplication, QKeySequence, QPainter, QPainterPath, QPen, QRadialGradient,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QFrame, QLabel, QListWidget, QPushButton, QSizePolicy, QSpinBox, QStyle,
-    QStyledItemDelegate, QWidget,
+    QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout, QLabel, QListWidget, QPushButton, QSizePolicy, QSpinBox,
+    QStackedWidget, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
-from . import theme
+from . import motion, theme
 from .motion import Motion, Spring, mix
 
 
@@ -153,16 +157,34 @@ class GlowButton(QPushButton):
         painter.end()
 
 
-class NavButton(QPushButton):
-    """An entry in the rail: the words lean in and grow heavier under the pointer."""
+class StringNote(QPushButton):
+    """A name on the string: a place the window can show, or a tool it opens.
+
+    The words grow heavier under the pointer; the string below them is drawn by `StringNav`."""
 
     def __init__(self, text: str = ""):
         super().__init__(text)
-        self.setObjectName("nav")
+        self.setObjectName("note")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setMinimumHeight(40)
-        self._motion = Motion(self, hover=Spring(0.0, 260, 26), chosen=Spring(0.0, 220, 26))
+        self._keyboard = False
+        self._motion = Motion(self, on_frame=self._tell, hover=Spring(0.0, 260, 26), chosen=Spring(0.0, 220, 26))
         self.toggled.connect(lambda on: self._motion.to("chosen", 1.0 if on else 0.0))
+
+    def _tell(self) -> None:
+        parent = self.parentWidget()
+        if parent is not None:
+            parent.update()  # the string under these words moves with them
+
+    @property
+    def hover(self) -> float:
+        return self._motion["hover"] if self.isEnabled() else 0.0
+
+    def sizeHint(self) -> QSize:
+        metrics = QFontMetricsF(display_font(16, 640))
+        return QSize(round(metrics.horizontalAdvance(self.text()) + 30), StringNav.HEIGHT)
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
 
     def enterEvent(self, event) -> None:
         self._motion.to("hover", 1.0)
@@ -172,83 +194,275 @@ class NavButton(QPushButton):
         self._motion.to("hover", 0.0)
         super().leaveEvent(event)
 
+    def focusInEvent(self, event) -> None:
+        self._keyboard = event.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason,
+                                            Qt.FocusReason.ShortcutFocusReason)
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event) -> None:
+        self._keyboard = False
+        super().focusOutEvent(event)
+
     def paintEvent(self, _event) -> None:
         p = theme.active()
-        hover, chosen = self._motion["hover"], self._motion["chosen"]
+        hover, chosen = self.hover, self._motion["chosen"]
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = QRectF(self.rect())
-        if hover > 0.01 and chosen < 0.99:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(faded(p.raised, 0.9 * hover * (1 - chosen)))
-            painter.drawRoundedRect(rect.adjusted(0, 1, 0, -1), 11, 11)
-        if self.hasFocus() and not self.underMouse():
-            painter.setPen(QPen(faded(p.accent, 0.8), 1.2))
+        words = QRectF(self.rect()).adjusted(0, 4, 0, -StringNav.LINE - 6)
+        if self._keyboard and self.hasFocus():
+            painter.setPen(QPen(faded(p.accent, 0.85), 1.3))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(rect.adjusted(1, 2, -1, -2), 10, 10)
-        painter.setPen(blend(blend(p.muted, p.text, hover), p.accent, chosen))
+            painter.drawRoundedRect(words.adjusted(3, 2, -3, -2), 9, 9)
+        if not self.isEnabled():
+            painter.setPen(QColor(p.faint))
+        else:
+            painter.setPen(blend(blend(p.muted, p.text, hover), p.accent, chosen))
         painter.setFont(display_font(16, 400 + 240 * max(hover * 0.7, chosen)))
-        painter.drawText(rect.adjusted(16 + 5 * hover + 6 * chosen, 0, -6, 0),
-                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text())
+        painter.drawText(words, Qt.AlignmentFlag.AlignCenter, self.text())
         painter.end()
 
 
-class NavRail(QFrame):
-    """The side rail. A marker of light slides to whichever page is open."""
+class StringNav(QWidget):
+    """The way round the window: one string from edge to edge, with the names of the places above it.
 
-    def __init__(self):
+    Where you are, the string swings in the loop of a standing wave, held at both ends as by
+    two fingers. Choosing another place sends the loop there, and it overshoots a little before
+    it rests. The pointer plucks the string under the name it is over, and a tool gives it one
+    pluck when it is opened. With animation off the loop stands still, at the widest of its swing."""
+
+    HEIGHT, LINE = 58, 13      # of the bar, and how far the string lies above its lower edge
+    SWING, PLUCK = 6.5, 3.2    # how far the loop swings from the string (pixels), and a plucked name
+    WIDTH = 1120               # the names keep to this width in the middle of a very wide window
+
+    def __init__(self, packed: bool = False):
+        """`packed` keeps the names together at the left, as the tabs of a dialog stand."""
         super().__init__()
-        self.setObjectName("sidebar")
-        self._pages: list[QPushButton] = []
-        self._motion = Motion(self, at=Spring(0.0, 210, 21))
+        self.setFixedHeight(self.HEIGHT)
+        self._row = QHBoxLayout(self)
+        self._row.setContentsMargins(22, 0, 22, 0)
+        self._row.setSpacing(2)
+        if packed:
+            self._row.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        self._notes: list[StringNote] = []
+        self._places: list[StringNote] = []
+        self._plucked: dict[StringNote, Spring] = {}
         self._placed = False
+        self._time = 0.0
+        self._motion = Motion(self, at=Spring(0.0, 150, 15), span=Spring(60.0, 150, 17), stir=Spring(0.0, 38, 7))
 
-    def follow(self, buttons: list[QPushButton]) -> None:
-        self._pages = list(buttons)
-        for button in buttons:
-            button.toggled.connect(lambda on, b=button: on and self._go(b))
+    def add_place(self, text: str) -> StringNote:
+        note = self._add(text)
+        note.setCheckable(True)
+        note.setAutoExclusive(True)
+        note.toggled.connect(lambda on, note=note: on and self._go(note))
+        self._places.append(note)
+        return note
 
-    def _go(self, button: QPushButton) -> None:
-        if self._placed:
-            self._motion.to("at", float(button.geometry().top()))
+    def add_tool(self, text: str) -> StringNote:
+        note = self._add(text)
+        note.pressed.connect(lambda note=note: self._pluck(note))
+        return note
+
+    def add_gap(self) -> None:
+        self._row.addStretch(1)
+
+    def _add(self, text: str) -> StringNote:
+        note = StringNote(text)
+        self._row.addWidget(note)
+        self._notes.append(note)
+        return note
+
+    def chosen(self) -> StringNote | None:
+        return next((note for note in self._places if note.isChecked()), None)
+
+    def _go(self, note: StringNote) -> None:
+        box = note.geometry()
+        if self._placed and self.isVisible():
+            self._motion.to("at", float(box.center().x()))
+            self._motion.to("span", float(box.width()))
+            self._motion.set("stir", 1.0)  # the string is disturbed and comes to rest
+            self._motion.to("stir", 0.0)
+            self._wake()
         else:
-            self._motion.set("at", float(button.geometry().top()))
+            self._motion.set("at", float(box.center().x()))
+            self._motion.set("span", float(box.width()))
+
+    def _pluck(self, note: StringNote) -> None:
+        spring = self._plucked.setdefault(note, Spring(0.0, 30, 6))
+        spring.value, spring.target = 1.0, 0.0
+        self._wake()
+
+    def _wake(self) -> None:
+        if self.isVisible():
+            motion.clock().add(self._swing)
+        self.update()
+
+    def _swing(self, seconds: float) -> bool:
+        if not math.isfinite(seconds):  # animation is off: nothing swings
+            for spring in self._plucked.values():
+                spring.snap(0.0)
+            self.update()
+            return False
+        if not self.isVisible():
+            return False
+        self._time += seconds
+        busy = False
+        for spring in self._plucked.values():
+            busy = spring.step(seconds) or busy
+        self.update()
+        window = self.window()
+        return busy or (window is not None and window.isActiveWindow())  # nobody is watching: the string rests
+
+    def _place(self) -> None:
+        note = self.chosen()
+        if note is not None:
+            box = note.geometry()
+            self._motion.set("at", float(box.center().x()))
+            self._motion.set("span", float(box.width()))
 
     def resizeEvent(self, event) -> None:
+        side = max(22, (self.width() - self.WIDTH) // 2)
+        self._row.setContentsMargins(side, 0, side, 0)
+        self._row.activate()
         super().resizeEvent(event)
         self._place()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self._row.activate()
         self._place()
         self._placed = True
+        self._wake()
 
-    def _place(self) -> None:
-        for button in self._pages:
-            if button.isChecked():
-                self._motion.set("at", float(button.geometry().top()))
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange:
+            self._wake()
 
-    def paintEvent(self, event) -> None:
-        super().paintEvent(event)
-        chosen = next((button for button in self._pages if button.isChecked()), None)
-        if chosen is None:
-            return
+    def paintEvent(self, _event) -> None:
         p = theme.active()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        box = QRectF(chosen.geometry())
-        box.moveTop(self._motion["at"])
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(p.accent_soft))
-        painter.drawRoundedRect(box.adjusted(0, 1, 0, -1), 11, 11)
-        glow = QRadialGradient(QPointF(box.left() + 4, box.center().y()), 34)
-        glow.setColorAt(0.0, faded(p.accent, 0.38))
-        glow.setColorAt(1.0, faded(p.accent, 0.0))
-        painter.setBrush(glow)
-        painter.drawRoundedRect(box.adjusted(0, 1, 0, -1), 11, 11)
-        painter.setBrush(QColor(p.accent))
-        painter.drawRoundedRect(QRectF(box.left() + 5, box.top() + 11, 3, box.height() - 22), 1.5, 1.5)
+        line = self.height() - self.LINE + 0.5
+        moving = motion.clock().enabled
+        phase = math.cos(self._time * 5.4) if moving else 1.0
+        stir = self._motion["stir"]
+        at, half = self._motion["at"], max(12.0, self._motion["span"] / 2 - 4)
+        left, right = at - half, at + half
+        reach = self.SWING * (1.0 + 0.9 * stir)
+        plucks = []  # (left, right, how far it swings now)
+        for note in self._notes:
+            box = note.geometry()
+            pull = note.hover * (0.0 if note.isChecked() else 1.0)
+            spring = self._plucked.get(note)
+            if spring is not None and abs(spring.value) > 0.01:
+                pull += 2.2 * spring.value
+            if pull > 0.01:
+                swing = math.cos(self._time * 9.0 + box.left() * 0.05) if moving else 1.0
+                plucks.append((box.left() + 8.0, box.right() - 8.0, self.PLUCK * pull * swing))
+
+        def lift(x: float) -> float:
+            """How far the string is from its resting line at `x`, at this moment."""
+            y = 0.0
+            if left < x < right:
+                y -= reach * phase * math.sin(math.pi * (x - left) / (right - left))
+            for start, end, far in plucks:
+                if start < x < end:
+                    y -= far * math.sin(math.pi * (x - start) / (end - start))
+            return y
+
+        if self.chosen() is not None:
+            # What the eye keeps of a swinging string: both ends of the swing, and the blur between them.
+            upper, lower = QPainterPath(), QPainterPath()
+            steps = max(8, int(right - left) // 3)
+            for index in range(steps + 1):
+                x = left + (right - left) * index / steps
+                far = reach * math.sin(math.pi * index / steps)
+                (upper.moveTo if index == 0 else upper.lineTo)(x, line - far)
+                (lower.moveTo if index == 0 else lower.lineTo)(x, line + far)
+            blur = QPainterPath(upper)
+            blur.connectPath(lower.toReversed())
+            painter.fillPath(blur, faded(p.accent, 0.13 if p.name == "dark" else 0.10))
+            painter.setPen(QPen(faded(p.accent, 0.34), 1.0))
+            painter.drawPath(upper)
+            painter.drawPath(lower)
+        string = QPainterPath()
+        x, end = 0.0, float(self.width())
+        string.moveTo(x, line + lift(x))
+        while x < end:
+            x = min(end, x + 3.0)
+            string.lineTo(x, line + lift(x))
+        painter.setPen(QPen(QColor(p.border_strong), 1.0))
+        painter.drawPath(string)
+        if self.chosen() is not None:
+            lit = QPainterPath()
+            steps = max(8, int(right - left) // 3)
+            for index in range(steps + 1):
+                x = left + (right - left) * index / steps
+                (lit.moveTo if index == 0 else lit.lineTo)(x, line + lift(x))
+            painter.setPen(QPen(QColor(p.accent), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawPath(lit)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(p.accent))
+            for x in (left, right):  # the two fingers that hold the loop
+                painter.drawEllipse(QPointF(x, line), 2.6, 2.6)
         painter.end()
+
+
+class StringTabs(QWidget):
+    """Pages behind the string: what a tab bar does, with the window's own string for the bar.
+
+    It answers to the few names of QTabWidget that the app uses. Ctrl+Tab and Ctrl+Shift+Tab
+    go to the next and the previous page, and the arrow keys move along the names."""
+
+    currentChanged = Signal(int)
+
+    def __init__(self):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.nav = StringNav(packed=True)
+        self.pages = QStackedWidget()
+        layout.addWidget(self.nav)
+        layout.addWidget(self.pages, 1)
+        self._notes: list[StringNote] = []
+        self.pages.currentChanged.connect(self.currentChanged)
+        for keys, step in (("Ctrl+Tab", 1), ("Ctrl+Shift+Tab", -1)):
+            shortcut = QShortcut(QKeySequence(keys), self)
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(lambda step=step: self.setCurrentIndex((self.currentIndex() + step) % self.count()))
+
+    def addTab(self, page: QWidget, text: str) -> int:  # noqa: N802 (the name QTabWidget uses)
+        note = self.nav.add_place(text)
+        index = self.pages.addWidget(page)
+        self._notes.append(note)
+        note.toggled.connect(lambda on, page=page: on and self.pages.setCurrentWidget(page))
+        if index == 0:
+            note.setChecked(True)
+        return index
+
+    def count(self) -> int:
+        return self.pages.count()
+
+    def tabText(self, index: int) -> str:  # noqa: N802
+        return self._notes[index].text()
+
+    def widget(self, index: int) -> QWidget:
+        return self.pages.widget(index)
+
+    def currentIndex(self) -> int:  # noqa: N802
+        return self.pages.currentIndex()
+
+    def currentWidget(self) -> QWidget:  # noqa: N802
+        return self.pages.currentWidget()
+
+    def setCurrentIndex(self, index: int) -> None:  # noqa: N802
+        if 0 <= index < len(self._notes):
+            self._notes[index].setChecked(True)
+
+    def setCurrentWidget(self, page: QWidget) -> None:  # noqa: N802
+        self.setCurrentIndex(self.pages.indexOf(page))
 
 
 class Choice(QComboBox):
@@ -453,11 +667,12 @@ class Number(QSpinBox):
 class OneLine(QLabel):
     """A line of text that ends in an ellipsis when there is no room for all of it.
 
-    `text()` stays whole, and the whole text is the tooltip while it is cut short."""
+    `text()` stays whole, and the whole text is the tooltip while it is cut short.
+    `colour` is a colour, or the name of one in the palette ("muted"), which then follows the theme."""
 
     def __init__(self, colour: str, text: str = ""):
         super().__init__(text)
-        self._colour = QColor(colour)
+        self._colour = colour
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
 
     def sizeHint(self) -> QSize:
@@ -474,7 +689,7 @@ class OneLine(QLabel):
         if hint != self.toolTip():
             self.setToolTip(hint)
         painter = QPainter(self)
-        painter.setPen(self._colour)
+        painter.setPen(QColor(getattr(theme.active(), self._colour, self._colour)))
         painter.drawText(self.rect(), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), shown)
         painter.end()
 
@@ -482,11 +697,12 @@ class OneLine(QLabel):
 class KeyCap(QLabel):
     """The user's own shortcut drawn as a key. It goes down when the real key does."""
 
-    def __init__(self, text: str = ""):
+    def __init__(self, text: str = "", scale: float = 1.0):
         super().__init__(text)
         self.setObjectName("keycap")
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.pressed = False
+        self.scale = scale  # 1 is the key in a line of text; the key in the middle of the plate is larger
         self._motion = Motion(self, down=Spring(0.0, 700, 26), hover=Spring(0.0, 280, 28))
 
     def set_pressed(self, pressed: bool) -> None:
@@ -502,8 +718,8 @@ class KeyCap(QLabel):
         super().leaveEvent(event)
 
     def sizeHint(self) -> QSize:
-        metrics = QFontMetricsF(display_font(18, 600))
-        return QSize(round(metrics.horizontalAdvance(self.text()) + 34), 46)
+        metrics = QFontMetricsF(display_font(18 * self.scale, 600))
+        return QSize(round(metrics.horizontalAdvance(self.text()) + 34 * self.scale), round(46 * self.scale))
 
     def minimumSizeHint(self) -> QSize:
         return self.sizeHint()
@@ -514,31 +730,51 @@ class KeyCap(QLabel):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         whole = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        travel = 4.0  # how far the key goes down
+        large = self.scale > 1.2
+        travel = 4.0 * (0.5 + 0.5 * self.scale)  # how far the key goes down
+        radius = 10.0 * (0.5 + 0.5 * self.scale)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(blend(p.border_strong, p.accent, 0.5 * down))
-        painter.drawRoundedRect(whole.adjusted(0, travel, 0, 0), 10, 10)  # the body the face sits on
+        painter.drawRoundedRect(whole.adjusted(0, travel, 0, 0), radius, radius)  # the body the face sits on
         face = whole.adjusted(0, travel * down, 0, -travel + travel * down)
         painter.setBrush(blend(p.surface, p.raised, 0.6 * hover + 0.4 * down))
-        painter.setPen(QPen(blend(blend(p.border_strong, p.accent, 0.7 * hover), p.accent, down), 1.2))
-        painter.drawRoundedRect(face, 10, 10)
+        painter.setPen(QPen(blend(blend(p.border_strong, p.accent, 0.7 * hover), p.accent, down), 1.2 if not large else 1.5))
+        painter.drawRoundedRect(face, radius, radius)
+        if large:  # light falls on the upper edge of the key, and it glows while it is held
+            shine = QPainterPath()
+            shine.addRoundedRect(face.adjusted(1.5, 1.5, -1.5, -face.height() * 0.55), radius - 1.5, radius - 1.5)
+            painter.fillPath(shine, faded(p.text, 0.035 + 0.03 * hover))
+            if down > 0.01:
+                glow = QRadialGradient(face.center(), face.width() * 0.6)
+                glow.setColorAt(0.0, faded(p.accent, 0.22 * down))
+                glow.setColorAt(1.0, faded(p.accent, 0.0))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(glow)
+                painter.drawRoundedRect(face, radius, radius)
         painter.setPen(blend(p.text, p.accent, down))
-        painter.setFont(display_font(18, 600))
+        painter.setFont(display_font(18 * self.scale, 600 if not large else 500))
         painter.drawText(face, Qt.AlignmentFlag.AlignCenter, self.text())
         painter.end()
 
 
 class StatNumber(QLabel):
-    """A large number with its caption. It counts up to a new value and thickens under the pointer."""
+    """A number with its caption. It counts up to a new value and thickens under the pointer.
 
-    def __init__(self, caption: str, show: Callable[[float], str]):
+    `inline` sets the number and its caption side by side, as part of a line: a figure to
+    glance at, not a headline."""
+
+    def __init__(self, caption: str, show: Callable[[float], str], inline: bool = False):
         super().__init__("0")
         self.setObjectName("statValue")
         self.caption = caption
+        self.inline = inline
         self._show = show
         self._from = self._to = 0.0
         self._motion = Motion(self, count=Spring(1.0, 60, 15), hover=Spring(0.0, 240, 24))
-        self.setMinimumSize(110, 76)
+        if inline:
+            self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        else:
+            self.setMinimumSize(110, 76)
 
     def set_number(self, value: float) -> None:
         """The label's text is the final number at once; what is painted counts its way there."""
@@ -549,6 +785,7 @@ class StatNumber(QLabel):
         self._from = mix(self._from, self._to, min(1.0, self._motion["count"]))
         self._to = value
         self.setText(text)
+        self.updateGeometry()
         self._motion.set("count", 0.0)
         self._motion.to("count", 1.0)
 
@@ -560,8 +797,21 @@ class StatNumber(QLabel):
         self._motion.to("hover", 0.0)
         super().leaveEvent(event)
 
+    def _caption_font(self) -> QFont:
+        caption = QFont(self.font())
+        caption.setFamilies(["Segoe UI Variable Text", "Segoe UI"])
+        caption.setPixelSize(13 if self.inline else 12)
+        caption.setWeight(QFont.Weight.Normal)
+        return caption
+
     def sizeHint(self) -> QSize:
-        return QSize(150, 76)
+        if not self.inline:
+            return QSize(150, 76)
+        number = QFontMetricsF(display_font(21, 600)).horizontalAdvance(self.text())
+        return QSize(round(number + 7 + QFontMetricsF(self._caption_font()).horizontalAdvance(self.caption) + 2), 28)
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint() if self.inline else super().minimumSizeHint()
 
     def paintEvent(self, _event) -> None:
         p = theme.active()
@@ -569,6 +819,19 @@ class StatNumber(QLabel):
         text = self.text() if count >= 0.999 else self._show(mix(self._from, self._to, count))
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.inline:
+            font = display_font(21, 420 + 180 * hover)
+            painter.setFont(font)
+            painter.setPen(blend(p.text, p.accent, 0.9 * hover))
+            # The caption stays where the final number puts it, so the line does not jump while it counts.
+            width = QFontMetricsF(display_font(21, 600)).horizontalAdvance(self.text())
+            painter.drawText(QRectF(0, 0, width, self.height()), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, text)
+            painter.setFont(self._caption_font())
+            painter.setPen(blend(p.muted, p.text, hover))
+            painter.drawText(QRectF(width + 7, 1, self.width() - width - 7, self.height()),
+                             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.caption)
+            painter.end()
+            return
         font = display_font(38, 300 + 300 * hover)
         painter.setFont(font)
         painter.setPen(blend(p.text, p.accent, 0.9 * hover))
@@ -579,11 +842,7 @@ class StatNumber(QLabel):
         if hover > 0.01:  # the rule under the number lights up from the left
             painter.setPen(QPen(QColor(p.accent), 1.6))
             painter.drawLine(QPointF(2, line_y), QPointF(2 + (self.width() - 12) * hover, line_y))
-        caption = QFont(self.font())
-        caption.setFamilies(["Segoe UI Variable Text", "Segoe UI"])
-        caption.setPixelSize(12)
-        caption.setWeight(QFont.Weight.Normal)
-        painter.setFont(caption)
+        painter.setFont(self._caption_font())
         painter.setPen(blend(p.muted, p.text, hover))
         painter.drawText(QRectF(2, 55, self.width() - 2, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                          self.caption)

@@ -1,6 +1,6 @@
 """Write assets/whistle.ico, the icon of the program file, from the drawing the app uses itself.
 
-Run after changing ui.icon_pixmap, from the project folder in PowerShell:
+Run after changing the mark in brand.py, from the project folder in PowerShell:
     $env:PYTHONPATH = "src"; .venv\\Scripts\\python.exe scripts\\make_icon.py
 """
 import os
@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QBuffer, QIODevice
 from PySide6.QtGui import QGuiApplication
 
-from whistle_dictation.ui import icon_pixmap
+from whistle_dictation.brand import icon_pixmap
 
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 

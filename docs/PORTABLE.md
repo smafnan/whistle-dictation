@@ -1,7 +1,12 @@
-# Whistle Dictation — portable Windows app
+# Whistle — portable Windows app
 
-Keep this entire folder together. Double-click **WhistleDictation.exe**; no separate
+Keep this entire folder together. Double-click **Whistle.exe**; no separate
 Python installation is required. Wait for the status to say **Ready**.
+
+Until version 0.6.0 this app was called Whistle Dictation. Quit that version from
+its tray menu before you start this one, and copy its `data` and `models` folders
+into this folder if you want to keep your settings, history and downloaded models.
+The user guide has the details under *Coming from Whistle Dictation*.
 
 1. Open a textbox in Notepad or another application and leave it focused.
 2. Hold **Right Ctrl** to start recording.
@@ -15,13 +20,13 @@ the text is typed, the clipboard is left alone and Enter is never pressed; pasti
 Enter after inserting, AI clean-up and starting with Windows are opt-in Settings.
 Closing the main window keeps the tray app running; use the tray menu to quit.
 
-Run **Quick check…** once to confirm your key, the microphone and text insertion on
+Run **Quick check** once to confirm your key, the microphone and text insertion on
 this PC. Use **Test microphone** to preview speech recognition without entering text
-in another app, and **Compare models…** to find the model that recognizes you best. **Settings**
+in another app, and **Compare models** to find the model that recognizes you best. **Settings**
 covers the shortcut, speech model and downloads (Models tab), microphone, language,
 dictionary, text clean-up, insertion, sounds, AI clean-up and advanced options.
 **Copy transcript** deliberately replaces your clipboard with the selected transcript.
-Run `WhistleDictation.exe --toggle`, `--toggle-ai` or `--cancel` to control the running
+Run `Whistle.exe --toggle`, `--toggle-ai` or `--cancel` to control the running
 app from a launcher. If a shortcut is already taken, choose another in Settings.
 
 Longer recordings are split into clips of at most 28 seconds. Capture is bounded by
@@ -42,14 +47,14 @@ and speech models; **licenses/** contains upstream license resources.
 
 | In this folder | Contents |
 | --- | --- |
-| **WhistleDictation.exe** | The app |
+| **Whistle.exe** | The app |
 | **_internal/** | Python, Qt and the speech engines the app runs on |
 | **models/** | The bundled speech models, and every model you download later |
 | **data/** | Created on first start: your settings, usage counts and logs |
 | **licenses/**, **THIRD_PARTY.md**, **LICENSE** | License texts and notices |
 | **docs/**, **README.md**, **settings.example.json** | Documentation and an example settings file |
 
-Three speech models are bundled: Whistle (17 MB), Cohere Transcribe 2 Nano (0.53 GB,
+Three speech models are bundled: Cactus Whistle (17 MB), Cohere Transcribe 2 Nano (0.53 GB,
 runs on a graphics processor) and Parakeet TDT 0.6B v3 (0.67 GB, runs on the
 processor). On its first start the app uses Cohere Transcribe 2 Nano when this PC
 has a graphics processor with a Vulkan driver that fits it, otherwise Parakeet v3.
@@ -62,7 +67,7 @@ better model than the one in use, the first-run guide says so in one line with a
 **Download…** button; the offer appears only in that guide. On the Models tab,
 **Use this model** selects a downloaded model and **Save** starts using it.
 
-**Settings → Advanced → Windows → Show Whistle Dictation in the Start menu** adds a
+**Settings → Advanced → Windows → Show Whistle in the Start menu** adds a
 Start menu entry for your user account that opens this copy of the app. Unticking
 it and saving removes the entry.
 

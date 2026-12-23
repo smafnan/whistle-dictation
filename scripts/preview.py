@@ -46,7 +46,7 @@ def main():
     window.set_onboarding(False)
     window.show()
     application.processEvents()
-    for _ in range(4 * 60):  # four seconds: the sand has poured in and drawn its figure
+    for _ in range(9 * 60):  # nine seconds: the sand has drawn the mark and made room for the key
         clock.advance(1 / 60)
         application.processEvents()
     output = Path(__file__).resolve().parents[1] / "docs" / "app-preview.png"

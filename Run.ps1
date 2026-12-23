@@ -13,4 +13,4 @@ $env:PYTHONPATH = Join-Path $projectRoot 'src'
 $launchArgs = @('-m', 'whistle_dictation')
 if ($Hidden) { $launchArgs += '--hidden' }
 & $pythonPath @launchArgs
-if ($LASTEXITCODE -ne 0) { throw 'Whistle Dictation exited with an error. Check data\app.log.' }
+if ($LASTEXITCODE -ne 0) { throw 'Whistle exited with an error. Check data\app.log.' }

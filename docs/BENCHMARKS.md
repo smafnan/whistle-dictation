@@ -34,7 +34,7 @@ the language given. The 3-second column times English clips cut to 3 seconds.
 | Parakeet TDT 0.6B v3 (CPU) | 2.6 % | 16.5 % | 0.77 s | 1.26 s | 0.48 s | 3.0 s |
 | Parakeet TDT 0.6B v2, English only (CPU) | 2.0 % | not offered | 0.78 s | not offered | 0.47 s | 3.4 s |
 | Whisper small (CPU) | 4.0 % | 17.1 % | 1.57 s | 2.19 s | 1.54 s | 1.6 s |
-| Whistle, the 17 MB model (CPU) | 4.5 % | 30.0 % | 0.32 s | 1.54 s | 0.10 s | 0.1 s |
+| Cactus Whistle, the 17 MB model (CPU) | 4.5 % | 30.0 % | 0.32 s | 1.54 s | 0.10 s | 0.1 s |
 | Whisper large-v3-turbo (CPU) | 2.9 % | 8.9 % | 5.69 s | 5.84 s | 5.57 s | 4.4 s |
 
 With English and German both ticked, Whisper on the Intel GPU picks the language
@@ -230,6 +230,6 @@ in the Americas first. Flow recognises one language per dictation.
   AMD or NVIDIA, and not GPUs with little memory.
 - **The CPU rows of Handy's engine may be slowed** (see above), so they may
   understate its speed on a CPU.
-- **Your voice is not in the test set.** **Compare models…** in the app records you
+- **Your voice is not in the test set.** **Compare models** in the app records you
   reading a few sentences, in English, German or both, and scores every downloaded
   model on them. That is the number that counts.

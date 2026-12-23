@@ -1,6 +1,6 @@
 # Development guide
 
-Whistle Dictation is a Python/Qt Windows application with one speech worker
+Whistle is a Python/Qt Windows application with one speech worker
 process, which loads the selected model, and small native Win32 adapters. Read the
 [architecture](ARCHITECTURE.md) for design decisions and the
 [runtime findings](runtime-findings.md) for the speech API and artifact contract.
@@ -39,11 +39,12 @@ local pinned `models/` layout; use setup or the explicit download command.
 | Path | Responsibility |
 | --- | --- |
 | `src/whistle_dictation/app.py` | Tray/UI controller and coordination of capture, recognition, and delivery |
-| `src/whistle_dictation/ui.py` | Main window, welcome card, overlay pill, settings dialog, and quick check |
+| `src/whistle_dictation/ui.py` | Main window (string, plate, key and the page under it), first-run guide, overlay pill, settings dialog, quick check and model comparison |
 | `src/whistle_dictation/theme.py` | Colour palettes (dark and light) and the stylesheet built from them |
 | `src/whistle_dictation/motion.py` | The frame clock and the springs every animation uses; switches motion off for tests and for Windows' reduced-motion setting |
-| `src/whistle_dictation/plate.py` | The plate of sand on the home page: grain simulation and its widget |
-| `src/whistle_dictation/widgets.py` | Self-painted controls: buttons, checkboxes, rail, key cap, counting numbers, history rows, page fade, title-bar tint |
+| `src/whistle_dictation/plate.py` | The plate of sand that fills the window: grain simulation, clearings for what stands on it, shapes the sand is asked to draw, and its widget |
+| `src/whistle_dictation/brand.py` | The mark (a W that is a standing wave, and a full stop): geometry, the three cuts by size, the icon |
+| `src/whistle_dictation/widgets.py` | Self-painted controls: buttons, checkboxes, the string that is the navigation and the tabs, key cap, counting numbers, history rows, page fade, title-bar tint |
 | `src/whistle_dictation/session.py` | State transitions, request identity, and stale-result rejection |
 | `src/whistle_dictation/audio.py` | Bounded microphone capture, resampling, silence handling, and segmentation |
 | `src/whistle_dictation/engine.py` | Single worker process, shared audio transport, deadlines, and cleanup |
@@ -61,7 +62,7 @@ local pinned `models/` layout; use setup or the explicit download command.
 | `tests/` | Audio, settings, formatting, state, native adapter, controller, worker, motion and sand contracts |
 | `scripts/` | Verification, packaging, preview, icon, and license collection helpers |
 | `assets/whistle.ico` | Icon of the executable, written by `scripts/make_icon.py` |
-| `WhistleDictation.spec` | PyInstaller one-folder windowed build |
+| `Whistle.spec` | PyInstaller one-folder windowed build |
 | `docs/` | User documentation, design, validation, and acceptance procedures |
 
 `.venv/`, `.cache/`, `data/`, `models/` artifacts, `build/`, and `dist/` are generated
@@ -200,8 +201,8 @@ the language to the model.
 ## See the interface without a desktop session
 
 `scripts\preview.py` renders `docs/app-preview.png` on Qt's offscreen platform and
-steps the animation clock by hand, so the picture shows the sand as it looks in
-use. Set `WHISTLE_MOTION=off` to run the app itself without animation; turning
+steps the animation clock by hand, past the opening in which the sand draws the
+mark, so the picture shows the window as it looks in use. Set `WHISTLE_MOTION=off` to run the app itself without animation; turning
 off *Animation effects* in Windows does the same.
 
 ## Build the portable application
@@ -212,8 +213,8 @@ After full setup and successful checks:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build.ps1
 ```
 
-The output is `dist/WhistleDictation/WhistleDictation.exe` with supporting files.
-The build script copies three models from the project's `models/` folder: Whistle
+The output is `dist/Whistle/Whistle.exe` with supporting files.
+The build script copies three models from the project's `models/` folder: Cactus Whistle
 with its runtime (17 MB), Cohere Transcribe 2 Nano (0.53 GB, GPU) and Parakeet TDT
 0.6B v3 (0.67 GB, CPU). It stops and names the download command when one of them
 is missing. CPU Whisper large-v3-turbo (1.62 GB) is no longer bundled, so that the
@@ -247,9 +248,9 @@ $env:PYTHONPATH = "src"
 
 The portable app resolves its root beside the executable and keeps its `data/`
 folder and downloaded models there. `Build.ps1` refuses to run while the app is
-running from `dist\WhistleDictation`. It keeps the `data` folder and the models of
+running from `dist\Whistle`. It keeps the `data` folder and the models of
 an existing build across a rebuild: it moves them aside to
-`dist\WhistleDictation.kept` and puts them back. If an interrupted build leaves
+`dist\Whistle.kept` and puts them back. If an interrupted build leaves
 that folder behind, the next build stops until its `data` and `models` folders are
 moved back and the empty folder is deleted. Source settings and logs are not
 copied into a build, and `PackageRelease.ps1` leaves `data/` out of the archive.
@@ -261,11 +262,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\PackageRelease.ps1
 ```
 
 The script reads the project version and writes
-`releases/WhistleDictation-v<version>-windows-x64.zip` plus `releases/SHA256SUMS.txt`
+`releases/Whistle-v<version>-windows-x64.zip` plus `releases/SHA256SUMS.txt`
 for this version. It checks the AMD64 manifest and required files, keeps the
 complete portable folder layout, and excludes `data/`, logs, WAV files, and
 common sensitive file types. Under `models/` it ships only the three bundled
-models: Whistle with its runtime and manifest, Cohere Transcribe 2 Nano and
+models: Cactus Whistle with its runtime and manifest, Cohere Transcribe 2 Nano and
 Parakeet TDT 0.6B v3. Models added with `-LocalModels` or downloaded by running
 the build (for example Cohere Transcribe 2 from Settings → Models) are left out
 and listed. The required files include the bundled model files, the Cohere

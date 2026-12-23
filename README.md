@@ -1,4 +1,4 @@
-# Whistle Dictation
+# Whistle
 
 Local speech-to-text for Windows with one key. Click a textbox, hold **Right Ctrl**,
 speak, and let go: the words are written where the cursor is. Double-tap the key to
@@ -12,16 +12,16 @@ Transcribe 2 in about 0.2 to 0.5 seconds with about half the errors of Whisper
 large-v3-turbo on the German audiobook clips in the [benchmarks](docs/BENCHMARKS.md).
 Both were measured on a laptop with an Intel Arc GPU, the only GPU tried so far.
 Whisper large-v3-turbo runs on an Intel GPU or on the CPU, and Parakeet (several
-times faster on a CPU), Whisper small (which can translate) and the compact Whistle
-model are available in Settings.
+times faster on a CPU), Whisper small (which can translate) and the compact Cactus
+Whistle model are available in Settings.
 
-**Version 0.6.0 · Experimental · Windows AMD64**
+**Version 0.7.0 · Experimental · Windows AMD64**
 
 [Download Windows release](https://github.com/smafnan/whistle-dictation/releases/latest)
 · [User guide](docs/USER_GUIDE.md)
 · [Report an issue](https://github.com/smafnan/whistle-dictation/issues)
 
-![Whistle Dictation desktop interface](docs/app-preview.png)
+![Whistle desktop interface](docs/app-preview.png)
 
 ## What it does
 
@@ -38,8 +38,9 @@ model are available in Settings.
   focus.
 - **Quick check**: tests your key, the microphone, and typing and pasting into a text
   field, and tells you which works on your PC.
-- An animated interface built around a plate of sand that your voice arranges, in
-  dark and light themes; a first-run guide; local statistics (numbers only).
+- A window that is a plate of sand: your key stands in the middle of it and your
+  voice arranges the sand around it. A string across the top swings where you are.
+  Dark and light themes; a first-run guide; local statistics (numbers only).
 - Measured speed and accuracy of every engine: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 - Personal dictionary with near-miss correction, filler-word removal, exact
   replacements, and optional AI clean-up through a local (Ollama) or online model.
@@ -52,7 +53,7 @@ model are available in Settings.
   themes, and command-line control.
 
 All recognizers run speech locally. The portable release bundles three models:
-Whistle (17 MB), Cohere Transcribe 2 Nano (about 0.53 GB, for a GPU) and Parakeet
+Cactus Whistle (17 MB), Cohere Transcribe 2 Nano (about 0.53 GB, for a GPU) and Parakeet
 TDT 0.6B v3 (about 0.67 GB, for the CPU). Whisper Turbo for the CPU (about 1.62 GB)
 is no longer bundled, so that the ZIP stays under GitHub's 2 GiB limit for a
 release file. Setup, for a source installation, downloads Whisper Turbo, Parakeet
@@ -76,11 +77,15 @@ Live text while you speak, meeting captions and model fine-tuning remain future 
 
 ### Portable Windows release
 
-1. Download the latest `WhistleDictation-v*-windows-x64.zip` from
+1. Download the latest `Whistle-v*-windows-x64.zip` from
    [GitHub Releases](https://github.com/smafnan/whistle-dictation/releases/latest).
 2. Extract the entire archive to a folder you can write to. Keep the executable,
    `_internal/`, `models/`, and supporting files together.
-3. Open **WhistleDictation.exe** and wait for **Ready**.
+3. Open **Whistle.exe** and wait for **Ready**.
+
+Until version 0.6.0 the app was called Whistle Dictation. If that version is still
+running, quit it from its tray menu before you start Whistle; see
+[Coming from Whistle Dictation](docs/USER_GUIDE.md#coming-from-whistle-dictation).
 
 No separate Python installation or GPU is required. The portable build is unsigned.
 The release includes `SHA256SUMS.txt`; use `Get-FileHash -Algorithm SHA256` to
@@ -103,7 +108,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Setup.ps1 -SkipDev
 ```
 
 Setup creates `.venv/`, installs locked dependencies, and downloads the pinned
-Whistle runtime, Whisper Turbo and Parakeet models, plus the GPU models your
+Cactus Whistle runtime, Whisper Turbo and Parakeet models, plus the GPU models your
 computer can run (see above). It verifies their hashes and loads the selected
 engine. Allow several gigabytes for model/app files and temporary download space.
 Dictation uses local files after setup. Omit `-SkipDev` to install development
@@ -114,15 +119,15 @@ tools too.
 1. The home page shows a short guide the first time. Tick the languages you
    dictate in, then click in the practice box, hold **Right Ctrl**, say a sentence
    and let go. Your words appear in the box.
-2. Click **Run a quick check…** in the guide, or **Quick check…** in the sidebar,
-   once: it confirms that Windows delivers your key, that the microphone hears
+2. Click **Run a quick check…** in the guide, or **Quick check** at the top of the
+   window, once: it confirms that Windows delivers your key, that the microphone hears
    you, and that typing and pasting work on this PC.
 3. Open any application, click into a text field, hold **Right Ctrl** and speak.
 4. For longer text, double-tap **Right Ctrl** and talk; each sentence is written
    when you pause. Press the key once to finish.
 
 To use another key, open **Settings → General**, click **Press a key…** and press
-it. **Compare models…** shows which downloaded model understands you best.
+it. **Compare models** shows which downloaded model understands you best.
 If text does not appear somewhere, click the field and press **Alt+Shift+Z** to
 write the last dictation again, or switch to pasting in **Settings → Output**.
 Closing the window keeps the app running in the tray; use the tray menu's **Quit**
@@ -155,8 +160,8 @@ installs keep it beside the executable. These local files are excluded from Git.
 By default insertion types the text and leaves the clipboard alone; the optional
 paste method restores your clipboard afterwards. **Copy transcript** intentionally
 replaces its contents. The app adds itself to Windows startup only if you turn on
-**Start with Windows**, and to the Start menu only if you turn on **Show Whistle
-Dictation in the Start menu**.
+**Start with Windows**, and to the Start menu only if you turn on **Show Whistle in
+the Start menu**.
 
 ## Current limits and validation
 
@@ -203,13 +208,14 @@ is established by the synthetic speech results.
 | [Acceptance checklist](docs/ACCEPTANCE.md) | Application compatibility, live speech, and performance evaluation |
 | [Validation record](docs/VALIDATION.md) | Measured results and outstanding manual checks |
 | [Benchmarks](docs/BENCHMARKS.md) | Speed and word error rate of every engine on the same English and German recordings |
-| [Runtime findings](docs/runtime-findings.md) | Pinned Whistle API, artifacts, hashes, and integration constraints |
+| [Runtime findings](docs/runtime-findings.md) | Pinned Cactus Whistle API, artifacts, hashes, and integration constraints |
 | [Accuracy upgrade investigation](docs/ACCURACY_UPGRADE.md) | Accent-focused English evaluation and recognition adaptation plan |
 | [Third-party components](THIRD_PARTY.md) | Dependency attribution and bundled license resources |
 
 For development, run `Setup.ps1` without `-SkipDev`, then follow the
-[development guide](docs/DEVELOPMENT.md). This project integrates Cactus Whistle;
-it is an independent Windows application.
+[development guide](docs/DEVELOPMENT.md). The app takes its name from Cactus Whistle,
+the first speech model it ran; it is an independent Windows application. The Python
+package and this repository keep the name `whistle-dictation`.
 
 ## License
 

@@ -8,7 +8,7 @@ import urllib.request
 
 def main():
     root = Path(__file__).resolve().parents[1]
-    destination = root / "dist" / "WhistleDictation" / "licenses"
+    destination = root / "dist" / "Whistle" / "licenses"
     destination.mkdir(parents=True, exist_ok=True)
     interpreter_root = Path(sys.base_prefix)
     interpreter_license = next(

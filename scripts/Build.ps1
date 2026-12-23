@@ -1,5 +1,5 @@
 param([switch]$LocalModels)
-# Builds the portable app in dist\WhistleDictation.
+# Builds the portable app in dist\Whistle.
 #   -LocalModels  also puts every other speech model from this project's models\ folder into
 #                 the build, for use on this computer. Release ZIPs leave those out.
 $ErrorActionPreference = 'Stop'
@@ -30,13 +30,13 @@ Push-Location -LiteralPath $projectRoot
 try {
     $env:PYTHONPATH = Join-Path $projectRoot 'src'
     $env:PYINSTALLER_CONFIG_DIR = Join-Path $projectRoot '.cache\pyinstaller'
-    $output = Join-Path $projectRoot 'dist\WhistleDictation'
-    $kept = Join-Path $projectRoot 'dist\WhistleDictation.kept'
-    $running = Get-Process -Name WhistleDictation -ErrorAction SilentlyContinue |
+    $output = Join-Path $projectRoot 'dist\Whistle'
+    $kept = Join-Path $projectRoot 'dist\Whistle.kept'
+    $running = Get-Process -Name Whistle -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -and $_.Path.StartsWith($output, [System.StringComparison]::OrdinalIgnoreCase) }
-    if ($running) { throw 'Whistle Dictation is running from dist\WhistleDictation. Quit it from the tray menu, then build again.' }
+    if ($running) { throw 'Whistle is running from dist\Whistle. Quit it from the tray menu, then build again.' }
     if (Test-Path -LiteralPath $kept) {
-        throw 'dist\WhistleDictation.kept is left over from an interrupted build. Move its data and models folders back into dist\WhistleDictation, delete the empty folder, then build again.'
+        throw 'dist\Whistle.kept is left over from an interrupted build. Move its data and models folders back into dist\Whistle, delete the empty folder, then build again.'
     }
     # PyInstaller empties the output folder. Settings, history and downloaded models of a build
     # that is in use are moved aside first and put back afterwards.
@@ -50,7 +50,7 @@ try {
         }
         # PyInstaller reports its progress on the error stream. Through cmd it arrives as plain
         # output, so the build also works when the caller redirects every stream to a log file.
-        & cmd /c '.venv\Scripts\python.exe -m PyInstaller --noconfirm WhistleDictation.spec 2>&1'
+        & cmd /c '.venv\Scripts\python.exe -m PyInstaller --noconfirm Whistle.spec 2>&1'
         if ($LASTEXITCODE -ne 0) { throw 'Executable build failed.' }
     } finally {
         if (Test-Path -LiteralPath $kept) {
@@ -97,7 +97,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $projectRoot 'settings.example.json') -Destination (Join-Path $output 'settings.example.json') -Force
     & '.\.venv\Scripts\python.exe' scripts\collect_licenses.py
     if ($LASTEXITCODE -ne 0) { throw 'Dependency license collection failed.' }
-    Write-Host 'Built dist\WhistleDictation\WhistleDictation.exe. Keep the entire folder together.'
+    Write-Host 'Built dist\Whistle\Whistle.exe. Keep the entire folder together.'
 } finally {
     Pop-Location
 }

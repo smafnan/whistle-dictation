@@ -28,8 +28,8 @@ analysis = Analysis(
 )
 archive = PYZ(analysis.pure)
 executable = EXE(archive, analysis.scripts, [], exclude_binaries=True,
-                 name='WhistleDictation', debug=False, bootloader_ignore_signals=False,
+                 name='Whistle', debug=False, bootloader_ignore_signals=False,
                  strip=False, upx=False, console=False, disable_windowed_traceback=False,
                  icon=str(project / 'assets' / 'whistle.ico'))
 collection = COLLECT(executable, analysis.binaries, analysis.datas,
-                     strip=False, upx=False, name='WhistleDictation')
+                     strip=False, upx=False, name='Whistle')

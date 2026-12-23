@@ -3,9 +3,9 @@
 This app uses the installed package versions in `requirements.lock.txt`.
 The project's own source is [MIT licensed](LICENSE). That license does not replace
 the licenses of the model, runtime, Qt, or other dependencies.
-The portable build retains separate native Qt and Whistle libraries and includes
+The portable build retains separate native Qt and Cactus Whistle libraries and includes
 dependency license resources in `licenses/`. It bundles three speech models:
-Whistle, Cohere Transcribe 2 Nano and Parakeet TDT 0.6B v3. The other models in
+Cactus Whistle, Cohere Transcribe 2 Nano and Parakeet TDT 0.6B v3. The other models in
 the table are not part of the build; the user downloads them in the app. Upstream
 components retain their own copyrights and license terms.
 
@@ -35,7 +35,7 @@ components retain their own copyrights and license terms.
 | PyInstaller | Packaging and bundled executable bootloader | https://pyinstaller.org/ |
 
 `scripts/collect_licenses.py` copies the interpreter license, installed dependency
-and PyInstaller license files, the Whistle Apache-2.0 text, the Whisper Turbo
+and PyInstaller license files, the Cactus Whistle Apache-2.0 text, the Whisper Turbo
 MIT text and the Parakeet CC BY 4.0 attribution notice into the distribution. For
 the Cohere models it also copies the Apache-2.0 text
 (`licenses/Cohere-Transcribe-Apache-2.0.txt`) and their attribution notice

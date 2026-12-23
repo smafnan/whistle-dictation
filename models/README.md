@@ -34,7 +34,7 @@ Setup also downloads the pinned Parakeet TDT 0.6B v3 ONNX INT8 files to
 licensed CC BY 4.0; the attribution is `PARAKEET-NOTICE.txt`. Downloaded weights and
 native binaries are excluded from Git history.
 
-The portable build bundles three models from this folder: the Whistle files,
+The portable build bundles three models from this folder: the Cactus Whistle files,
 `cohere-transcribe-2.0-nano/` and `parakeet-tdt-0.6b-v3/`. It no longer bundles
 `whisper-large-v3-turbo/`, so that the release ZIP stays under GitHub's 2 GiB
 limit for a release file. Every other model is downloaded in the app under

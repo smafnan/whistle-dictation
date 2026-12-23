@@ -1,12 +1,18 @@
 """Control a running instance from the command line (and hotkey tools or launchers).
 
-    WhistleDictation --toggle      start or stop dictation (like a tap of the shortcut)
-    WhistleDictation --toggle-ai   the same, with AI clean-up for that dictation
-    WhistleDictation --cancel      cancel the current dictation
-    WhistleDictation               (second launch) show the running app's window
+    Whistle --toggle      start or stop dictation (like a tap of the shortcut)
+    Whistle --toggle-ai   the same, with AI clean-up for that dictation
+    Whistle --cancel      cancel the current dictation
+    Whistle               (second launch) show the running app's window
 
 The running app listens on a local socket that only the current Windows user can
-open (QLocalServer.UserAccessOption) and accepts only these fixed words.
+open (QLocalServer.UserAccessOption) and accepts only these fixed words. Asked for
+its "version" it answers with it; a copy from before 0.7 hangs up without a word,
+which is how a second launch tells that the copy with the old name is still running.
+
+The socket keeps the name the app had before 0.7 (and so does the single-instance
+lock in __main__): an older copy and this one must never run side by side, because
+both would take the dictation key.
 """
 from __future__ import annotations
 
@@ -49,7 +55,12 @@ class ControlServer(QObject):
 
     def _read(self, socket: QLocalSocket) -> None:
         verb = bytes(socket.read(64)).decode("ascii", errors="ignore").strip()
-        socket.disconnectFromServer()
+        if verb == "version":
+            from . import __version__
+
+            socket.write(__version__.encode("ascii"))
+            socket.flush()
+        socket.disconnectFromServer()  # what was written is sent first
         if verb in VERBS:
             self.handler(verb)
 
@@ -77,3 +88,29 @@ def send_command(verb: str, name: str | None = None, timeout_ms: int = 1500) -> 
             if time.monotonic() >= deadline:  # all pipe instances busy
                 return False
             time.sleep(0.05)
+
+
+def running_version(name: str | None = None, timeout_ms: int = 1500) -> str | None:
+    """The version of the copy that is running: "" when it does not say (it is older than 0.7),
+    None when no copy answers in time."""
+    import threading
+
+    path = "\\\\.\\pipe\\" + (name or server_name())
+    answer: list[str] = []
+
+    def ask() -> None:
+        try:
+            with open(path, "r+b", buffering=0) as pipe:
+                pipe.write(b"version\n")
+                try:
+                    answer.append(pipe.read(32).decode("ascii", errors="ignore").strip())
+                except OSError:
+                    answer.append("")  # it hung up without a word
+        except OSError:
+            pass  # nobody is listening, or every pipe is busy
+
+    # The read waits for the other copy, which may be busy: never longer than the timeout.
+    thread = threading.Thread(target=ask, name="whistle-version", daemon=True)
+    thread.start()
+    thread.join(timeout_ms / 1000)
+    return answer[0] if answer else None

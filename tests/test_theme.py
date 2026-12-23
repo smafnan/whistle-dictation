@@ -289,12 +289,92 @@ def test_home_page_stays_readable_in_a_very_wide_window(application):
         window.resize(2400, 1300)
         window.show()
         application.processEvents()
-        assert window.home_page.width() == window.PAGE_WIDTH  # the page does not stretch across the screen
-        assert window.plate.height() <= window.PLATE_HEIGHT
+        assert window.home_page.width() == window.PAGE_WIDTH  # the words do not stretch across the screen
         area = window.pages.widget(0)
         left = window.home_page.mapTo(area, window.home_page.rect().topLeft()).x()
         right = area.viewport().width() - left - window.home_page.width()
-        assert abs(left - right) <= 2  # and sits in the middle
+        assert abs(left - right) <= 2  # and sit in the middle
+        # The plate is the window: all its width, and all the height the words below leave free.
+        stage, plate, pages = window.stage, window.plate.geometry(), window.pages.geometry()
+        assert (plate.left(), plate.width()) == (0, stage.width()) and plate.top() == window.nav.height()
+        assert pages.top() == plate.top() + plate.height() and pages.bottom() == stage.height() - 1
+        assert plate.height() > pages.height()
+        hero = window.hero.geometry()  # the key stands in the middle of the plate
+        assert not window.hero.isHidden() and abs(hero.center().x() - plate.width() / 2) <= 2
+        assert abs(hero.center().y() - plate.height() / 2) <= 6
     finally:
+        window.quitting = True
         window.close()
         window.deleteLater()
+
+
+def test_window_fits_its_smallest_size_and_the_plate_follows_the_page(application):
+    window = ui.MainWindow()
+    try:
+        window.apply_settings(Settings())
+        window.set_onboarding(False)
+        window.resize(window.minimumSize())
+        window.show()
+        application.processEvents()
+        home = window.plate.height()
+        hero = window.hero.geometry()
+        assert hero.top() >= 20 and hero.bottom() <= home - 20  # the key and its words are whole, with sand around
+        asked = window.home_page.layout().totalHeightForWidth(min(window.stage.width(), window.PAGE_WIDTH))
+        assert window.pages.height() >= asked  # and the words below get all the height they ask for
+        # The sand keeps out of two places: the line it rests on above the words below, and the key's clearing.
+        assert len(window.plate.field.clearings) == 2
+        window.nav_history.click()
+        application.processEvents()
+        assert window.pages.currentIndex() == 1 and window.plate.height() == window.RIBBON < home
+        assert window.hero.isHidden() and len(window.plate.field.clearings) == 1
+        window.nav_home.click()
+        application.processEvents()
+        assert window.plate.height() == home and not window.hero.isHidden()
+        window.set_onboarding(True)  # the guide needs the room: the plate becomes a ribbon above it
+        assert window.plate.height() == window.GUIDE_RIBBON and window.hero.isHidden()
+    finally:
+        window.quitting = True
+        window.close()
+        window.deleteLater()
+
+
+def test_window_sand_follows_the_theme_and_the_pill_does_not(application):
+    from dataclasses import replace
+
+    window = ui.MainWindow()
+    try:
+        theme.use(theme.LIGHT)
+        window.apply_settings(replace(Settings(), theme="light"))
+        assert window.plate.day and window.plate.ground == theme.LIGHT.window
+        theme.use(theme.DARK)
+        window.apply_settings(replace(Settings(), theme="dark"))
+        assert not window.plate.day and window.plate.ground == theme.DARK.window
+    finally:
+        theme.use(theme.DARK)
+        window.quitting = True
+        window.close()
+        window.deleteLater()
+
+
+def test_settings_pages_hang_on_the_string(application, tmp_path):
+    dialog = ui.SettingsDialog(Settings(), None, tmp_path)
+    try:
+        tabs = dialog.tabs
+        assert [tabs.tabText(index) for index in range(tabs.count())] == [
+            "General", "Text", "Output", "AI", "Models", "Advanced"]
+        assert tabs.currentIndex() == 0 and tabs.nav.chosen().text() == "General"
+        seen = []
+        tabs.currentChanged.connect(seen.append)
+        tabs.setCurrentIndex(4)
+        assert tabs.currentWidget() is tabs.widget(4) and tabs.nav.chosen().text() == "Models" and seen == [4]
+        tabs.nav.chosen().setChecked(True)  # choosing where you are changes nothing
+        tabs.setCurrentIndex(99)  # nor does a page that does not exist
+        assert tabs.currentIndex() == 4 and seen == [4]
+        tabs.setCurrentWidget(tabs.widget(1))
+        assert tabs.tabText(tabs.currentIndex()) == "Text"
+        dialog.resize(700, 660)
+        assert not dialog.grab().toImage().isNull()
+    finally:
+        dialog.models_panel.timer.stop()
+        dialog.reject()
+        dialog.deleteLater()

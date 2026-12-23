@@ -12,12 +12,12 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 import numpy as np  # noqa: E402
 import pytest  # noqa: E402
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QEnterEvent, QMouseEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
-from whistle_dictation import motion, plate, theme, ui, widgets  # noqa: E402
+from whistle_dictation import brand, motion, plate, theme, ui, widgets  # noqa: E402
 from whistle_dictation.config import Settings  # noqa: E402
 
 FRAME = 1 / 60
@@ -504,31 +504,79 @@ def test_drop_downs_and_number_fields_paint_and_still_work(application):
         number.deleteLater()
 
 
-def test_rail_marker_sits_on_the_chosen_page(application):
-    rail = widgets.NavRail()
-    first, second = widgets.NavButton("Home"), widgets.NavButton("History")
+def string_with_names() -> tuple:
+    string = widgets.StringNav()
+    home, history = string.add_place("Home"), string.add_place("History")
+    string.add_gap()
+    tool = string.add_tool("Settings")
+    string.resize(700, string.HEIGHT)
+    return string, home, history, tool
+
+
+def test_string_loop_stands_under_the_chosen_place(application):
+    string, home, history, tool = string_with_names()
     try:
-        for index, button in enumerate((first, second)):
-            button.setParent(rail)
-            button.setCheckable(True)
-            button.setGeometry(0, 10 + index * 60, 180, 44)
-        rail.follow([first, second])
-        rail.resize(200, 300)
-        rail.show()
-        first.setChecked(True)
-        first.click()
-        assert not rail.grab().toImage().isNull()
-        second.setChecked(True)
-        second.click()
-        assert not rail.grab().toImage().isNull()
+        assert string.chosen() is None
+        home.setChecked(True)
+        string.show()
+        assert string.chosen() is home and not tool.isCheckable()
+        assert string._motion["at"] == pytest.approx(home.geometry().center().x())
+        assert string._motion["span"] == pytest.approx(home.geometry().width())
+        history.click()  # without animation the loop is there at once, and nothing keeps running
+        assert string.chosen() is history and not home.isChecked()
+        assert string._motion["at"] == pytest.approx(history.geometry().center().x())
+        assert not motion.clock().busy
+        lit = QColor(theme.active().accent)
+        image = string.grab().toImage()
+        line = string.height() - string.LINE
+
+        def gold(left: int, right: int) -> int:
+            return sum(1 for x in range(left, right) for y in range(line - 9, line + 10)
+                       if abs(image.pixelColor(x, y).red() - lit.red()) < 40
+                       and abs(image.pixelColor(x, y).blue() - lit.blue()) < 60)
+
+        there, elsewhere = history.geometry(), home.geometry()
+        assert gold(there.left(), there.right()) > 40 > gold(elsewhere.left() + 6, elsewhere.right() - 6)
+        string.resize(1900, string.HEIGHT)  # in a wide window the names keep together and the loop goes with them
+        assert string._motion["at"] == pytest.approx(history.geometry().center().x())
     finally:
-        rail.deleteLater()
+        string.deleteLater()
 
 
-@pytest.mark.parametrize("make", [lambda: widgets.GlowButton("Test microphone"), lambda: widgets.NavButton("History"),
+def test_string_loop_travels_to_the_new_place_and_a_tool_plucks_it(application, moving):
+    string, home, history, tool = string_with_names()
+    try:
+        home.setChecked(True)
+        string.show()
+        run(moving, 1.0)
+        start, goal = home.geometry().center().x(), history.geometry().center().x()
+        history.click()
+        run(moving, 0.08)
+        assert start < string._motion["at"] < goal and string._motion["stir"] > 0  # on its way, and disturbed
+        run(moving, 3.0)
+        assert string._motion["at"] == pytest.approx(goal) and string._motion["stir"] == 0.0
+        QTest.mousePress(tool, Qt.MouseButton.LeftButton)
+        assert string._plucked[tool].value == 1.0
+        run(moving, 0.3)
+        assert not string.grab().toImage().isNull()
+        QTest.mouseRelease(tool, Qt.MouseButton.LeftButton)
+        run(moving, 6.0)
+        assert abs(string._plucked[tool].value) < 0.01  # one pluck, and it dies away
+        string.hide()
+        run(moving, 0.5)
+        assert not moving.busy  # a string nobody sees costs no frames
+    finally:
+        string.deleteLater()
+
+
+@pytest.mark.parametrize("make", [lambda: widgets.GlowButton("Test microphone"), lambda: widgets.StringNote("History"),
                                   lambda: widgets.KeyCap("Right Ctrl"),
-                                  lambda: widgets.StatNumber("words today", lambda value: f"{value:.0f}")],
-                         ids=["button", "rail entry", "key cap", "number"])
+                                  lambda: widgets.KeyCap("Right Ctrl", scale=1.9),
+                                  lambda: widgets.StatNumber("words today", lambda value: f"{value:.0f}"),
+                                  lambda: widgets.StatNumber("words today", lambda value: f"{value:.0f}",
+                                                             inline=True)],
+                         ids=["button", "name on the string", "key cap", "large key cap", "number",
+                              "number in a line"])
 def test_controls_answer_the_pointer_and_let_go_again(application, moving, make):
     control = make()
     try:
@@ -677,9 +725,284 @@ def test_window_plate_follows_activity_and_level(application):
         assert window.plate.state == "idle"
         assert isinstance(window.shortcut, widgets.OneLine)
         for button in (window.cancel_button, window.retry_button, window.preview_button):
-            assert button.fixed_palette is theme.DARK  # they sit on the plate, which is dark in both themes
+            assert button.fixed_palette is None  # they stand under the plate, on the page, and follow the theme
+        assert window.keycap.parentWidget() is window.hero and window.hero.parentWidget() is window.plate
     finally:
         window.deleteLater()
+
+
+# ---- clearings, shapes the sand is asked to draw, and the mark -------------------------
+
+
+def test_sand_keeps_out_of_a_clearing():
+    field = plate.SandField(grains=3000)
+    field.clearings = [(1.5, 0.5, 0.5, 0.22, 0.22)]  # a stadium in the middle of the plate
+
+    def outside() -> np.ndarray:
+        """How far each grain lies outside the clearing; negative inside it."""
+        return field.clear_of(field.position[:, 0] * field.aspect, field.position[:, 1])[0]
+
+    assert float((outside() < 0).mean()) > 0.05  # strewn sand lies everywhere
+    field.settle()
+    assert float(outside().min()) > -0.01  # nothing lies inside (a grain may rest a hair over the edge)
+    simulate(field, 2.0, 0.6)  # loud speech throws sand about, and none of it stays in the clearing
+    simulate(field, 1.5, fading=0.5)
+    assert float((outside() < -0.01).mean()) < 0.01
+    assert spread(field).min() > 0.15  # and the rest of the plate keeps its sand
+    middle = (np.array([1.5], np.float32), np.array([0.5], np.float32))
+    assert float(field.clear_of(*middle)[0][0]) == pytest.approx(-0.22, abs=1e-4)
+    field.opening = 0.0  # a clearing that has not opened yet holds nothing back
+    assert float(field.clear_of(*middle)[0][0]) > 0
+
+
+def test_sand_lies_where_it_is_asked_to_and_is_let_go_again():
+    field = plate.SandField(grains=2000)
+    field.settle()
+    ring = np.linspace(0, 2 * np.pi, 600, endpoint=False)
+    places = np.stack([0.5 + 0.1 * np.cos(ring), 0.5 + 0.3 * np.sin(ring)], axis=1)
+    field.form(places)
+    assert field.formed == 600
+    simulate(field, 2.5, 0.0)
+    chosen = field._formed
+    away = np.hypot((field.position[chosen, 0] - 0.5) * field.aspect, field.position[chosen, 1] - 0.5) - 0.3
+    assert float(np.abs(away).mean()) < 0.03  # the asked grains lie on the ring
+    free = field.position[~chosen]
+    assert 0.35 < float((free[:, 0] < 0.5).mean()) < 0.65  # the others still lie on the figure, all over the plate
+    field.form(places + [0.2, 0.0], keep=True)  # the same grains, asked to lie elsewhere
+    assert field.formed == 600 and np.array_equal(field._formed, chosen)
+    field.form(None)
+    assert field.formed == 0
+    field.form(places)
+    field.toss()  # throwing the sand back over the plate lets go of every shape
+    assert field.formed == 0
+
+
+def test_window_plate_has_no_frame_and_lines_the_sand_up_along_its_clearings(application):
+    stage = QWidget()  # the plate paints no ground of its own: it lies on the window
+    stage.setStyleSheet(f"background: {theme.DARK.window};")
+    board = plate.Plate(grains=3000, framed=False)
+    try:
+        board.setParent(stage)
+        stage.resize(900, 400)
+        board.setGeometry(0, 0, 900, 400)
+        board.set_day(False, theme.DARK.window)
+        stage.show()
+        board.set_clearings([(QRectF(-90, 391, 1080, 90), 0.0), (QRectF(250, 110, 400, 180), 90.0)])
+        field = board.field
+        assert len(field.clearings) == 2 and field.opening == 1.0
+        assert 0 < field.formed <= plate.EDGE_SHARE * len(field.position) + 1
+        image = stage.grab().toImage()
+        edge = field.position[field._formed]
+        away = field.clear_of(edge[:, 0] * field.aspect, edge[:, 1])[0]
+        assert float(np.abs(away).mean()) < 0.03  # they lie along the edges, not inside and not far off
+        rest = field.position[~field._formed]
+        assert float(field.clear_of(rest[:, 0] * field.aspect, rest[:, 1])[0].min()) > -0.01
+        ground, corner = QColor(theme.DARK.window), image.pixelColor(1, 1)
+        # No dark rounded plate with a rim: the window's own colour reaches the corners.
+        assert abs(corner.red() - ground.red()) + abs(corner.green() - ground.green()) < 12
+        assert all(image.pixelColor(x, 200).red() < 90 for x in range(300, 600, 10))  # the clearing is empty
+        sandy = sum(image.pixelColor(x, y).red() > 150 for x in range(0, 900, 3) for y in range(40, 380, 3))
+        assert sandy > 300  # and around it lies gold sand
+        board.set_state("problem")  # fallen sand is let go of
+        assert field.formed == 0
+        board.set_state("idle")
+        assert field.formed > 0
+        board.set_clearings([])
+        assert field.formed == 0 and field.clearings == []
+    finally:
+        stage.deleteLater()
+
+
+def test_day_plate_draws_dark_sand_on_a_pale_ground(application):
+    stage = QWidget()  # the light window the plate lies on
+    stage.setStyleSheet(f"background: {theme.LIGHT.window};")
+    board = plate.Plate(grains=3000, framed=False)
+    try:
+        board.setParent(stage)
+        stage.resize(600, 240)
+        board.setGeometry(0, 0, 600, 240)
+        board.set_day(True, theme.LIGHT.window)
+        stage.show()
+        assert board.day and np.array_equal(board._table, plate.colour_table("sand", day=True))
+        image = stage.grab().toImage()
+        tones = [image.pixelColor(x, y).lightness() for x in range(0, 600, 3) for y in range(30, 230, 3)]
+        assert sum(tone > 200 for tone in tones) > len(tones) * 0.5  # a pale plate
+        assert sum(tone < 140 for tone in tones) > 40                 # with dark grains on it
+        board.set_day(False)
+        assert not board.day and np.array_equal(board._table, plate.colour_table("sand"))
+    finally:
+        stage.deleteLater()
+
+
+def test_sand_draws_the_mark_once_and_then_makes_room(application, moving):
+    board = plate.Plate(grains=3000, framed=False)
+    told = []
+    try:
+        board.resize(900, 400)
+        board.show()
+        board.mark_done = lambda: told.append(1)
+        places = brand.sand_points(1600)[0] / 64.0
+        assert board.show_mark(places, side=0.8) is True
+        assert board.field.formed == 1600
+        run(moving, board.MARK_GATHERS)
+        formed = board.field.position[board.field._formed]
+        across = formed[:, 0] * board.field.aspect
+        assert across.max() - across.min() < 0.9 and abs(float(across.mean()) - board.field.aspect / 2) < 0.12
+        assert told == []  # it is still lying there
+        run(moving, board.MARK_STAYS + 0.3)
+        assert told == [1] and board.field.formed == 0  # let go, once
+        run(moving, 1.0)
+        assert told == [1]
+    finally:
+        board.deleteLater()
+
+
+def test_the_mark_is_not_drawn_without_animation(application):
+    board = plate.Plate(grains=1200, framed=False)
+    try:
+        board.resize(600, 300)
+        board.show()
+        assert board.show_mark(brand.sand_points(500)[0] / 64.0) is False and board.field.formed == 0
+    finally:
+        board.deleteLater()
+
+
+def test_window_opens_with_the_mark_and_then_shows_the_key(application, moving):
+    window = ui.MainWindow()
+    try:
+        window.apply_settings(Settings())
+        window.show()
+        assert window.plate.field.formed > 1000 and window.hero.isHidden()  # the sand is drawing the mark
+        run(moving, window.plate.MARK_GATHERS + window.plate.MARK_STAYS + 0.5)
+        assert not window.hero.isHidden() and len(window.plate.field.clearings) == 2
+        run(moving, 4.0)
+        assert window.hero.graphicsEffect() is None  # fully there: nothing dims the key any more
+        assert window.plate.field.opening == pytest.approx(1.0, abs=0.02)
+        window.hide()
+        window.show()  # only the first time
+        assert not window.hero.isHidden()
+    finally:
+        window.quitting = True
+        window.close()
+        window.deleteLater()
+
+
+def test_dictating_while_the_mark_is_drawn_brings_the_key_at_once(application, moving):
+    window = ui.MainWindow()
+    try:
+        window.apply_settings(Settings())
+        window.show()
+        assert window.hero.isHidden()
+        window.show_activity("problem")  # the sand falls: it lets go of the mark at once
+        assert window.plate.field.formed == 0 and not window.hero.isHidden()
+    finally:
+        window.quitting = True
+        window.close()
+        window.deleteLater()
+    window = ui.MainWindow()
+    try:
+        window.apply_settings(Settings())
+        window.show()
+        run(moving, 0.3)
+        assert window.hero.isHidden()
+        window.show_activity("listening")  # the key was pressed: the next frame shows the key on the plate
+        run(moving, 0.05)
+        assert not window.hero.isHidden() and not window.plate._marking
+    finally:
+        window.quitting = True
+        window.close()
+        window.deleteLater()
+
+
+def test_the_mark_is_drawn_while_the_speech_model_loads(application, moving):
+    window = ui.MainWindow()
+    try:
+        window.apply_settings(Settings())
+        window.show_activity("loading")  # what the app shows when it starts
+        window.show()
+        assert window.plate._marking and window.hero.isHidden()
+        run(moving, 0.8)
+        window.show_activity("idle")  # the model is ready: the sand goes on drawing
+        run(moving, 0.2)
+        assert window.plate._marking and window.hero.isHidden()
+        run(moving, window.plate.MARK_GATHERS + window.plate.MARK_STAYS)
+        assert not window.plate._marking and not window.hero.isHidden()
+    finally:
+        window.quitting = True
+        window.close()
+        window.deleteLater()
+
+
+def test_the_mark_is_kept_for_the_end_of_the_first_run_guide(application, moving):
+    window = ui.MainWindow()
+    try:
+        window.apply_settings(Settings())
+        window.set_onboarding(True)
+        window.show()
+        run(moving, 1.0)
+        assert not window.plate._marking and window.hero.isHidden()  # a ribbon of sand above the guide
+        assert window.plate.height() == window.GUIDE_RIBBON
+        window.set_onboarding(False)  # Done
+        assert window.plate.height() > 3 * window.GUIDE_RIBBON  # at its full height at once, for the mark
+        assert window.plate._marking and window.hero.isHidden()
+        run(moving, window.plate.MARK_GATHERS + window.plate.MARK_STAYS + 0.5)
+        assert not window.hero.isHidden()
+        window.set_onboarding(True)
+        window.set_onboarding(False)  # only once
+        assert not window.plate._marking and not window.hero.isHidden()
+    finally:
+        window.quitting = True
+        window.close()
+        window.deleteLater()
+
+
+# ---- the mark --------------------------------------------------------------------------
+
+
+def test_mark_is_a_wave_that_ends_in_a_full_stop():
+    wave = brand.wave_points()
+    left, right, top, bottom = brand.WAVE
+    assert wave.shape == (129, 2) and wave[0, 0] == pytest.approx(left) and wave[-1, 0] == pytest.approx(right)
+    assert wave[:, 1].min() == pytest.approx(top, abs=0.05) and wave[:, 1].max() == pytest.approx(bottom, abs=0.05)
+    heights = wave[:, 1]
+    turns = int(np.sum(np.diff(np.sign(np.diff(heights))) != 0))
+    assert turns == 3 and heights[0] < heights[32] and heights[64] < heights[32]  # down, up, down, up: a W
+    other = brand.wave_points(-1.0)  # the other end of the swing is an M
+    assert np.allclose(other[:, 1], top + bottom - heights, atol=1e-6)
+    assert brand.stop_centre(brand.STROKE)[0] > right  # the stop comes after the letter, on its baseline
+    places, distance = brand.sand_points(1400)
+    assert places.shape == (1400, 2) and distance.shape == (1400,)
+    assert np.percentile(places, 1) > 6 and np.percentile(places, 99) < 58  # on the plate of the icon
+    assert float(np.median(distance)) < 1.5  # most grains lie on the stroke, a few a little way off
+    stop = places[-100:]
+    assert float(np.hypot(stop[:, 0] - brand.STOP_X, stop[:, 1] - stop[:, 1].mean()).max()) < 6
+
+
+def test_icon_has_a_cut_for_every_size(application):
+    def gold(image) -> float:
+        lit = 0
+        for x in range(image.width()):
+            for y in range(image.height()):
+                colour = image.pixelColor(x, y)
+                lit += colour.red() > 150 and colour.red() > colour.blue() + 50
+        return lit / (image.width() * image.height())
+
+    shares = {}
+    for size in (16, 32, 64, 256):
+        pixmap = brand.icon_pixmap(size)
+        image = pixmap.toImage()
+        assert (image.width(), image.height()) == (size, size)
+        assert image.pixelColor(0, 0).alpha() == 0  # rounded corners
+        assert image.pixelColor(size // 2, size // 8).blue() > image.pixelColor(size // 2, size // 8).red()
+        shares[size] = gold(image)
+    assert all(share > 0.05 for share in shares.values())  # the mark is there, and bold enough, at every size
+    assert shares[16] > shares[256]  # the small cut is the heaviest
+    red = brand.icon_pixmap(32, theme.DARK.danger).toImage()  # the tray's recording colour
+    assert sum(red.pixelColor(x, y).red() > 200 and red.pixelColor(x, y).green() < 160
+               for x in range(32) for y in range(32)) > 30
+    icon = brand.app_icon()
+    assert {size.width() for size in icon.availableSizes()} >= {16, 24, 32, 48, 256}
+    assert ui.icon_pixmap(48).toImage() == brand.icon_pixmap(48).toImage()
 
 
 def test_voice_check_sentences_follow_the_languages():

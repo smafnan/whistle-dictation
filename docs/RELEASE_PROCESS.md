@@ -13,7 +13,7 @@ models do not belong in a commit.
 3. Run lint and unit tests, native doctor, offscreen smoke, and relevant acceptance
    checks. Synthetic speech checks are available through `scripts/VerifySpeech.ps1`.
 4. Build with `scripts/Build.ps1`. Keep the complete one-folder output together.
-   The build bundles three models: Whistle (17 MB), Cohere Transcribe 2 Nano
+   The build bundles three models: Cactus Whistle (17 MB), Cohere Transcribe 2 Nano
    (0.53 GB) and Parakeet TDT 0.6B v3 (0.67 GB). CPU Whisper large-v3-turbo
    (1.62 GB) is not bundled; users download it and every other model on the
    Models tab of Settings. The executable takes its icon from

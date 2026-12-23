@@ -30,7 +30,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
     if (-not $SkipModel) {
         & $pythonPath -m whistle_dictation --download-model
-        if ($LASTEXITCODE -ne 0) { throw 'Whistle runtime download failed. Setup stopped; Run.cmd is not ready.' }
+        if ($LASTEXITCODE -ne 0) { throw 'Cactus Whistle runtime download failed. Setup stopped; Run.cmd is not ready.' }
         & $pythonPath -m whistle_dictation --download-turbo
         if ($LASTEXITCODE -ne 0) { throw 'Whisper Turbo download failed. Setup stopped; Run.cmd is not ready.' }
         & $pythonPath -m whistle_dictation --download-parakeet

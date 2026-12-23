@@ -1,6 +1,6 @@
 # Contributing
 
-Whistle Dictation is an early Windows desktop application. Contributions should
+Whistle is an early Windows desktop application. Contributions should
 preserve its focus, cancellation, local-processing, and data-retention contracts.
 
 ## Development setup

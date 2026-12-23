@@ -12,55 +12,36 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QPoint, QPointF, QProcess, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QGuiApplication, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGridLayout,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGraphicsOpacityEffect, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
-    QHeaderView, QScrollArea, QSlider, QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget,
+    QHeaderView, QScrollArea, QSlider, QStackedWidget, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
 
-from . import models
+from . import brand, models
 from .audio import input_devices
 from .config import Settings
 from .keyhook import canonical_shortcut, capture_key, is_single_key, key_from_vkey, parse_key
 from . import motion
 from .plate import Plate
-from .theme import DARK, ICE, PILL, stylesheet
+from .theme import DARK, ICE, stylesheet
 from . import theme as _theme
-from .widgets import (Choice, Curtain, GlowButton, HistoryList, HistoryRows, KeyCap, NavButton, NavRail, Number,
-                      OneLine, StatNumber, Tick, blend,
-                      faded, tint_title_bar)
+from .widgets import (Choice, Curtain, GlowButton, HistoryList, HistoryRows, KeyCap, Number, OneLine, StatNumber,
+                      StringNav, StringTabs, Tick, blend, faded, tint_title_bar)
 
 VK_ESCAPE = 0x1B
 
 STYLE = stylesheet(DARK)  # default sheet; the controller applies the theme chosen in Settings
 
 
-def icon_pixmap(size: int = 64, color: str = DARK.accent) -> QPixmap:
-    """A ring of sand around a still centre, on the night plate, at `size` pixels."""
-    pixmap = QPixmap(size, size)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.scale(size / 64, size / 64)
-    painter.setBrush(QColor(PILL))
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.drawRoundedRect(2, 2, 60, 60, 18, 18)
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-    painter.setPen(QPen(QColor(color), 6.5))
-    painter.drawEllipse(QPointF(32, 32), 16.5, 16.5)
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor(color))
-    painter.drawEllipse(QPointF(32, 32), 5.5, 5.5)
-    painter.end()
-    return pixmap
+def icon_pixmap(size: int = 64, color: str = brand.GOLD) -> QPixmap:
+    """The mark on the night plate, at `size` pixels (see brand.py)."""
+    return brand.icon_pixmap(size, color)
 
 
-def tray_icon(color: str = DARK.accent) -> QIcon:
+def tray_icon(color: str = brand.GOLD) -> QIcon:
     """The app's icon, drawn at the sizes the tray, the title bar and the taskbar ask for."""
-    icon = QIcon()
-    for size in (16, 24, 32, 48, 64):
-        icon.addPixmap(icon_pixmap(size, color))
-    return icon
+    return brand.app_icon(color)
 
 
 class LevelMeter(QWidget):
@@ -420,11 +401,43 @@ def _card() -> tuple[QFrame, QVBoxLayout]:
     return card, layout
 
 
-class MainWindow(QMainWindow):
-    """The hub: a sidebar, a home page with the shortcut and local statistics, and history.
+class _Stage(QWidget):
+    """What the main window stands on. Its three parts are placed by the window, not by a layout,
+    because the plate changes its height from page to page and slides there."""
 
-    Until the first-run guide is finished the home page shows it in place of the
-    statistics: the key, the languages and a box to try dictation in.
+    def __init__(self, arrange):
+        super().__init__()
+        self._arrange = arrange
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._arrange()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(_theme.active().window))
+        painter.end()
+
+
+def _clear() -> QWidget:
+    """A container that paints nothing, so what lies behind it shows through."""
+    widget = QWidget()
+    widget.setObjectName("clear")
+    return widget
+
+
+class MainWindow(QMainWindow):
+    """The hub. The window is the plate, and the dictation key drives it.
+
+    A string runs across the top: it swings where you are. Below it the sand fills the
+    window from edge to edge. In the middle of the plate stands the key, in a clearing
+    whose edge the sand draws itself; a real Chladni plate is driven at its middle too.
+    Under the plate come what the app is doing, the last dictation and a few figures.
+
+    The plate changes its height with the page: tall at home, a ribbon above the history
+    and above the first-run guide, and the sand is squeezed or poured out as it does.
+    Until the guide is finished the home page shows it in place of the key and the
+    figures: the key, the languages and a box to try dictation in.
     """
 
     languages_chosen = Signal(list)  # language codes ticked in the first-run guide
@@ -434,69 +447,54 @@ class MainWindow(QMainWindow):
     OFFERS = {"cohere": "is the most accurate model this PC can run",
               "cohere_nano": "is the fastest model this PC can run",
               "turbo_gpu": "runs many times faster on the graphics processor of this PC"}
-    LAST_LIMIT = 240  # characters shown on the home card; History keeps the full text
+    LAST_LIMIT = 240  # characters shown on the home page; History keeps the full text
+    PAGE_WIDTH = 1120  # words keep to this width, in the middle of a very wide window
+    RIBBON, GUIDE_RIBBON = 84, 104  # the plate's height above the history, and above the first-run guide
+    HORIZON = 9  # the sand comes to rest on a line this far above the plate's lower edge
+    GRAINS = 9000
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Whistle Dictation")
+        self.setWindowTitle("Whistle")
         self.setWindowIcon(tray_icon())
         self.resize(980, 720)
         self.setMinimumSize(820, 600)
-        container = QWidget()
-        outer = QHBoxLayout(container)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
+        self._onboarding = False
+        self._opened = False       # the sand has drawn the mark, which it does once
+        self._hero_waits = False   # the key is kept back while the sand draws the mark
+        self._hero_light = motion.Spring(1.0, stiffness=60, damping=16)
+        self._plate_height = motion.Spring(0.0, stiffness=150, damping=21)
+        self.stage = _Stage(self._arrange)
 
-        sidebar = NavRail()
-        sidebar.setFixedWidth(204)
-        side = QVBoxLayout(sidebar)
-        side.setContentsMargins(14, 24, 14, 18)
-        side.setSpacing(4)
-        brand = QLabel("Whistle")
-        brand.setObjectName("display")
-        tagline = QLabel("Dictation on this PC")
-        tagline.setObjectName("faint")
-        for label in (brand, tagline):
-            label.setContentsMargins(10, 0, 0, 0)
-            side.addWidget(label)
-        side.addSpacing(22)
-        self.nav_home = NavButton("Home")
-        self.nav_history = NavButton("History")
-        for button in (self.nav_home, self.nav_history):
-            button.setCheckable(True)
-            button.setAutoExclusive(True)
-            side.addWidget(button)
-        sidebar.follow([self.nav_home, self.nav_history])
-        self.settings_button = NavButton("Settings")
-        self.check_button = NavButton("Quick check…")
+        self.nav = StringNav()
+        self.nav.setParent(self.stage)
+        self.nav_home = self.nav.add_place("Home")
+        self.nav_history = self.nav.add_place("History")
+        self.nav.add_gap()
+        self.settings_button = self.nav.add_tool("Settings")
+        self.check_button = self.nav.add_tool("Quick check")
         self.check_button.setToolTip("Test your key, the microphone and writing into a text field.")
-        self.voice_button = NavButton("Compare models…")
+        self.voice_button = self.nav.add_tool("Compare models")
         self.voice_button.setToolTip("Read a few sentences and see which speech model hears you best.")
-        for button in (self.settings_button, self.check_button, self.voice_button):
-            side.addWidget(button)
-        side.addStretch()
-        self.privacy_title = QLabel("● On this PC")
-        self.privacy_title.setObjectName("success")
-        self.privacy = QLabel("Nothing leaves this computer.")
-        self.privacy.setObjectName("faint")
-        self.privacy.setWordWrap(True)
-        for label in (self.privacy_title, self.privacy):
-            label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setContentsMargins(10, 0, 0, 0)
-            side.addWidget(label)
-        outer.addWidget(sidebar)
 
-        self.pages = QStackedWidget()
-        outer.addWidget(self.pages, 1)
+        self.plate = Plate(self.GRAINS, framed=False)
+        self.plate.setParent(self.stage)
+        self.plate.setMinimumHeight(0)
+        self.hero = self._hero()
+
+        self.pages = QStackedWidget(self.stage)
         self.pages.addWidget(self._home_page())
         self.pages.addWidget(self._history_page())
         self.nav_home.clicked.connect(lambda: self.pages.setCurrentIndex(0))
         self.nav_history.clicked.connect(lambda: self.pages.setCurrentIndex(1))
         self.nav_home.setChecked(True)
         self._curtain = Curtain(self.pages)  # a page arrives by fading in
-        self.pages.currentChanged.connect(lambda _index: self._curtain.sweep())
-        self.setCentralWidget(container)
+        self.pages.currentChanged.connect(self._page_changed)
+        self.setCentralWidget(self.stage)
+        self.set_onboarding(False)
         self.quitting = False
+
+    # ---- what the application calls -----------------------------------------------------
 
     def show_activity(self, state: str) -> None:
         """What is happening now, drawn by the sand: idle, loading, listening, handsfree, working, done, problem."""
@@ -508,118 +506,253 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        tint_title_bar(self, _theme.active())
+        self._follow_theme()
+        self._arrange()
         self._curtain.sweep()
+        self._open_with_the_mark()
 
-    PAGE_WIDTH, PLATE_HEIGHT = 1120, 520  # the home page and its plate grow no larger than this
+    # ---- the plate and what stands on it ------------------------------------------------
 
-    def _home_page(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(36, 26, 36, 20)
-        layout.setSpacing(14)
-        headline = QHBoxLayout()
-        headline.setSpacing(14)
+    def _hero(self) -> QWidget:
+        """The sentence in the middle of the plate: Hold, the key itself, and speak."""
+        hero = _clear()
+        hero.setParent(self.plate)
+        column = QVBoxLayout(hero)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(4)
         self.hint_before = QLabel("Hold")
-        self.hint_before.setObjectName("title")
-        self.keycap = KeyCap("Right Ctrl")
+        self.keycap = KeyCap("Right Ctrl", scale=1.9)
         self.hint_after = QLabel("and speak.")
-        self.hint_after.setObjectName("title")
-        for widget in (self.hint_before, self.keycap, self.hint_after):
-            headline.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
-        headline.addStretch()
-        layout.addLayout(headline)
+        for label in (self.hint_before, self.hint_after):
+            label.setObjectName("hero")
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.subtitle = QLabel()
         self.subtitle.setObjectName("muted")
         self.subtitle.setWordWrap(True)
-        layout.addWidget(self.subtitle)
+        self.subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.subtitle.setFixedWidth(470)
+        column.addWidget(self.hint_before, 0, Qt.AlignmentFlag.AlignHCenter)
+        column.addSpacing(4)
+        column.addWidget(self.keycap, 0, Qt.AlignmentFlag.AlignHCenter)
+        column.addSpacing(2)
+        column.addWidget(self.hint_after, 0, Qt.AlignmentFlag.AlignHCenter)
+        column.addSpacing(8)
+        column.addWidget(self.subtitle, 0, Qt.AlignmentFlag.AlignHCenter)
+        # The pointer pushes the sand wherever it is on the plate, over these words as well.
+        for widget in (hero, *hero.findChildren(QWidget)):
+            widget.setMouseTracking(True)
+        return hero
 
-        # The plate shows what the app is doing, so the words that say it sit on the plate.
-        # It is dark in both themes; what lies on it uses the dark palette's colours.
-        self.plate = Plate()
-        on_plate = QVBoxLayout(self.plate)
-        on_plate.setContentsMargins(24, 16, 18, 16)
-        on_plate.addStretch(1)
-        foot = QHBoxLayout()
-        foot.setSpacing(10)
+    def _hero_wanted(self) -> bool:
+        return self.pages.currentIndex() == 0 and not self._onboarding
+
+    def _plate_target(self) -> float:
+        """How high the plate should be for the page on show."""
+        available = max(0, self.stage.height() - self.nav.height())
+        if self.pages.currentIndex() != 0:
+            return float(min(self.RIBBON, available))
+        if self._onboarding:
+            return float(min(self.GUIDE_RIBBON, available))
+        below = self.home_page.layout().totalHeightForWidth(min(self.stage.width(), self.PAGE_WIDTH))
+        least = self.hero.sizeHint().height() + 2 * 46  # the key, its clearing and some sand around that
+        return float(max(least, available - below))
+
+    def _arrange(self, animated: bool = False) -> None:
+        """Place the string, the plate and the page under it; `animated` slides the plate to its new height."""
+        if animated and motion.clock().enabled and self.isVisible():
+            self._plate_height.target = self._plate_target()
+            motion.clock().add(self._slide)
+        else:
+            self._plate_height.snap(self._plate_target())
+        self._place()
+
+    def _slide(self, seconds: float) -> bool:
+        moving = self._plate_height.step(seconds)
+        self._place()
+        return moving
+
+    def _place(self) -> None:
+        width, height, top = self.stage.width(), self.stage.height(), self.nav.height()
+        plate = max(0, min(round(self._plate_height.value), height - top))
+        self.nav.setGeometry(0, 0, width, top)
+        self.plate.setGeometry(0, top, width, plate)
+        self.pages.setGeometry(0, top + plate, width, max(0, height - top - plate))
+        self._clear_the_way()
+
+    def _clear_the_way(self, animated: bool = False) -> None:
+        """Tell the plate where words stand on it, so that the sand keeps away and draws their edge."""
+        plate = self.plate
+        # Along the lower edge the sand comes to rest on one line: the horizon above the words below.
+        clearings = [(QRectF(-90, plate.height() - self.HORIZON, plate.width() + 180, 90), 0.0)]
+        shown = self._hero_wanted() and not self._hero_waits
+        if shown:
+            size = self.hero.sizeHint()
+            self.hero.setGeometry((plate.width() - size.width()) // 2, (plate.height() - size.height()) // 2 - 3,
+                                  size.width(), size.height())
+            box = QRectF(self.hero.geometry()).adjusted(-54, -26, 54, 26)
+            clearings.append((box, min(box.height() / 2, 150.0)))
+        self.hero.setVisible(shown)
+        plate.set_clearings(clearings, animated)
+
+    def _open_with_the_mark(self) -> None:
+        """Once, the first time the key is on show: the sand draws the mark, lets go, and makes room for the key.
+
+        That is when the window first opens, or when the first-run guide is finished. The speech
+        model may still be loading; anything else the plate has to show comes first, and then
+        there is no mark."""
+        if self._opened or not self.isVisible() or not self._hero_wanted():
+            return
+        self._opened = True
+        if not motion.clock().enabled or self.plate.state not in ("idle", "loading"):
+            return
+        self._hero_waits = True
+        self._clear_the_way()
+        self.plate.mark_done = self._bring_the_hero
+        if not self.plate.show_mark(brand.sand_points(int(self.GRAINS * 0.55))[0] / 64.0, side=0.82):
+            self.plate.mark_done = None
+            self._bring_the_hero()
+
+    def _bring_the_hero(self) -> None:
+        self._hero_waits = False
+        self._clear_the_way(animated=True)
+        if not self.hero.isVisible() or not motion.clock().enabled:
+            return
+        effect = QGraphicsOpacityEffect(self.hero)
+        effect.setOpacity(0.0)
+        self.hero.setGraphicsEffect(effect)
+        self._hero_light.snap(0.0)
+        self._hero_light.target = 1.0
+        motion.clock().add(self._light_the_hero)
+
+    def _light_the_hero(self, seconds: float) -> bool:
+        moving = self._hero_light.step(seconds)
+        effect = self.hero.graphicsEffect()
+        if effect is None:
+            return False
+        if not moving:
+            self.hero.setGraphicsEffect(None)  # fully there: nothing stands between the key and the screen
+            return False
+        effect.setOpacity(min(1.0, max(0.0, self._hero_light.value)))
+        return True
+
+    def _page_changed(self, _index: int) -> None:
+        self._curtain.sweep()
+        self._arrange(animated=True)
+
+    def _follow_theme(self) -> None:
+        palette = _theme.active()
+        self.plate.set_day(palette.name == "light", palette.window)
+        tint_title_bar(self, palette)
+        self.stage.update()
+
+    # ---- the home page ------------------------------------------------------------------
+
+    def _home_page(self) -> QWidget:
+        page = _clear()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(36, 8, 36, 14)
+        layout.setSpacing(12)
+
+        # Two plain widgets, one shown at a time. A stacked widget would stay as tall
+        # as the hidden guide and make the everyday page scroll for nothing.
+        self.welcome = self._welcome_guide()
+        layout.addWidget(self.welcome)
+
+        now = QHBoxLayout()
+        now.setSpacing(10)
         words = QVBoxLayout()
         words.setSpacing(2)
         self.status = QLabel("Preparing speech engine…")
         self.status.setObjectName("heading")
         self.status.setWordWrap(True)
-        self.status.setStyleSheet(f"color: {DARK.text}; background: transparent;")
-        self.shortcut = OneLine(DARK.muted)
-        self.shortcut.setObjectName("muted")
+        self.shortcut = OneLine("muted")
         words.addWidget(self.status)
         words.addWidget(self.shortcut)
-        foot.addLayout(words, 1)
+        now.addLayout(words, 1)
         self.cancel_button = _WhenEnabledButton("Cancel")
         self.retry_button = _WhenEnabledButton("Retry engine")
         self.preview_button = GlowButton("Test microphone")
         self.preview_button.setObjectName("primary")
         for button in (self.cancel_button, self.retry_button, self.preview_button):
-            button.fixed_palette = DARK
-            foot.addWidget(button, 0, Qt.AlignmentFlag.AlignBottom)
-        on_plate.addLayout(foot)
-        layout.addWidget(self.plate, 100)
+            now.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(now)
 
-        # Two plain widgets, one shown at a time. A stacked widget would stay as tall
-        # as the hidden guide and make the everyday page scroll for nothing.
-        self.welcome = self._welcome_card()
-        self.usual = QWidget()
-        usual_layout = QVBoxLayout(self.usual)
-        usual_layout.setContentsMargins(0, 4, 0, 0)
-        usual_layout.setSpacing(10)
-        stats = QHBoxLayout()
-        stats.setSpacing(18)
-        self.stat_values: dict[str, StatNumber] = {}
-        for key, caption in (("today", "words today"), ("total", "words so far"),
-                             ("wpm", "words a minute"), ("saved", "minutes saved")):
-            value = StatNumber(caption, compact_number)
-            self.stat_values[key] = value
-            stats.addWidget(value, 1)
-        usual_layout.addLayout(stats)
-        usual_layout.addSpacing(4)
-        usual_layout.addWidget(_section("Last dictation"))
+        self.usual = _clear()
+        usual = QHBoxLayout(self.usual)
+        usual.setContentsMargins(0, 4, 0, 0)
+        usual.setSpacing(28)
+        last = QVBoxLayout()
+        last.setSpacing(3)
+        last.addWidget(_section("Last dictation"))
         self.last_text = QLabel(self.LAST_EMPTY)
         self.last_text.setObjectName("muted")
         self.last_text.setWordWrap(True)
         self.last_text.setTextFormat(Qt.TextFormat.PlainText)  # dictated text is never markup
         self.last_text.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         self.last_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        usual_layout.addWidget(self.last_text)
-        layout.addWidget(self.welcome, 100)
+        last.addWidget(self.last_text)
+        last.addStretch(1)
+        usual.addLayout(last, 1)
+        # Figures to glance at, set as part of a line: numbers only, never text.
+        figures = QGridLayout()
+        figures.setContentsMargins(0, 0, 0, 0)
+        figures.setHorizontalSpacing(26)
+        figures.setVerticalSpacing(2)
+        self.stat_values: dict[str, StatNumber] = {}
+        for index, (key, caption) in enumerate((("today", "words today"), ("total", "words so far"),
+                                                ("wpm", "words a minute"), ("saved", "minutes saved"))):
+            value = StatNumber(caption, compact_number, inline=True)
+            self.stat_values[key] = value
+            figures.addWidget(value, index // 2, index % 2, Qt.AlignmentFlag.AlignLeft)
+        column = QVBoxLayout()
+        column.addLayout(figures)
+        column.addStretch(1)
+        usual.addLayout(column)
         layout.addWidget(self.usual)
-        self.set_onboarding(False)
+
+        foot = QHBoxLayout()
+        foot.setSpacing(8)
+        self.privacy_title = QLabel("● On this PC")
+        self.privacy_title.setObjectName("success")
+        self.privacy = QLabel("Nothing leaves this computer.")
+        self.privacy.setObjectName("faint")
+        for label in (self.privacy_title, self.privacy):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            foot.addWidget(label)
+        foot.addStretch(1)
         note = QLabel("Closing this window keeps dictation in the tray. Use the tray menu to quit.")
         note.setObjectName("faint")
-        layout.addWidget(note)
-        layout.addStretch(1)  # a tall window leaves room below; the plate and the text keep their shape
-        # In a very wide window the page stays this wide, in the middle: the plate would thin
-        # out and the lines of text would get too long to read.
+        foot.addWidget(note)
+        layout.addLayout(foot)
+        layout.addStretch(1)  # a tall window leaves room below; the words keep their shape
+
+        # In a very wide window the words stay this wide, in the middle: lines of text
+        # would get too long to read. The plate above them still runs from edge to edge.
         page.setMaximumWidth(self.PAGE_WIDTH)
         self.home_page = page
-        holder = QWidget()
+        holder = _clear()
         row = QHBoxLayout(holder)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
         row.addStretch(1)
         row.addWidget(page, 10000)
         row.addStretch(1)
-        area = QScrollArea()  # a small window scrolls; nothing is squashed or cut off
+        area = QScrollArea()  # a small window scrolls what is under the plate; nothing is squashed or cut off
         area.setWidgetResizable(True)
         area.setFrameShape(QFrame.Shape.NoFrame)
         area.setWidget(holder)
         return area
 
-    def _welcome_card(self) -> QFrame:
+    def _welcome_guide(self) -> QFrame:
         from .language import LANGUAGE_NAMES
 
-        card, layout = _card()
-        card.setObjectName("welcome")
+        guide = QFrame()
+        guide.setObjectName("guide")
+        layout = QVBoxLayout(guide)
+        layout.setContentsMargins(0, 4, 0, 6)
         layout.setSpacing(10)
         heading = QLabel("Three things and you are set")
-        heading.setObjectName("heading")
+        heading.setObjectName("display")
         layout.addWidget(heading)
 
         def step(number: int, text: str) -> QHBoxLayout:
@@ -660,7 +793,7 @@ class MainWindow(QMainWindow):
         self.practice.setMinimumHeight(84)
         layout.addWidget(self.practice, 1)
         # Shown only when this computer could run a better model than the one in use (show_offer).
-        # It then takes the place of the quick-check button, which the rail has as well, so the
+        # It then takes the place of the quick-check button, which the string has as well, so the
         # guide still fits the window without scrolling.
         self.offer = QFrame()
         self.offer.setObjectName("offer")
@@ -686,7 +819,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(buttons)
         self.welcome_check.clicked.connect(lambda: self.check_button.click())
         self.welcome_change.clicked.connect(lambda: self.settings_button.click())
-        return card
+        return guide
 
     def _welcome_languages_clicked(self) -> None:
         chosen = [code for code, box in self.welcome_languages.items() if box.isChecked()]
@@ -710,24 +843,31 @@ class MainWindow(QMainWindow):
     def _fit_guide(self) -> None:
         """The guide fits the default window without scrolling, with the offer as well."""
         self.welcome_check.setVisible(self.offered_model is None)
-        self.plate.setMaximumHeight(150 if self._onboarding else self.PLATE_HEIGHT)
 
     def set_onboarding(self, active: bool) -> None:
-        """Show the first-run guide in place of the statistics, or put the statistics back."""
+        """Show the first-run guide in place of the key and the figures, or put those back."""
+        changed = bool(active) != self._onboarding
         self._onboarding = bool(active)
         self.welcome.setVisible(self._onboarding)
         self.usual.setVisible(not self._onboarding)
-        self._fit_guide()  # the guide needs the room the plate has on other days
+        self._fit_guide()
+        # The guide needs the room the plate has on other days. When the guide is finished and the
+        # sand has yet to draw the mark, the plate is at its full height at once, for the mark.
+        first = changed and not self._onboarding and not self._opened and self.isVisible()
+        self._arrange(animated=changed and not first)
+        self._open_with_the_mark()
 
     @property
     def onboarding(self) -> bool:
         return self._onboarding
 
+    # ---- the history page ---------------------------------------------------------------
+
     def _history_page(self) -> QWidget:
-        page = QWidget()
+        page = _clear()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(36, 30, 36, 26)
-        layout.setSpacing(14)
+        layout.setContentsMargins(36, 10, 36, 22)
+        layout.setSpacing(12)
         title = QLabel("History")
         title.setObjectName("title")
         layout.addWidget(title)
@@ -757,15 +897,24 @@ class MainWindow(QMainWindow):
         footer.addWidget(self.rerun_model)
         footer.addWidget(self.rerun_button)
         layout.addLayout(footer)
-        return page
+        page.setMaximumWidth(self.PAGE_WIDTH)
+        holder = _clear()
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        row.addStretch(1)
+        row.addWidget(page, 10000)
+        row.addStretch(1)
+        return holder
 
     def show_last(self, text: str) -> None:
-        """The home card shows what was last dictated, not whichever history row is selected."""
+        """The home page shows what was last dictated, not whichever history row is selected."""
         text = " ".join(text.split())
         if len(text) > self.LAST_LIMIT:
             text = text[:self.LAST_LIMIT].rsplit(" ", 1)[0] + "…"
         self.last_text.setText(text or self.LAST_EMPTY)
         _restyle(self.last_text, "" if text else "muted")
+        self._arrange()  # more or fewer lines of text: the plate takes what is left
 
     def closeEvent(self, event) -> None:
         if self.quitting:
@@ -790,9 +939,10 @@ class MainWindow(QMainWindow):
         self.hint_before.setText("Press" if mode == "toggle" else "Hold")
         self.hint_after.setText("and speak.")
         self.subtitle.setText({
-            "hold_or_double_tap": "Let go and your words are written where the cursor is. "
+            "hold_or_double_tap": "Let go and your words are written where the cursor is.\n"
                                   "Double-tap for hands-free. Escape cancels.",
-            "hold_or_toggle": "Let go to finish, or tap once to keep recording until the next press. Escape cancels.",
+            "hold_or_toggle": "Let go to finish, or tap once to keep recording until the next press.\n"
+                              "Escape cancels.",
             "toggle": "Press again to finish. Escape cancels.",
             "push_to_talk": "Let go and your words are written where the cursor is. Escape cancels.",
         }[mode])
@@ -804,6 +954,8 @@ class MainWindow(QMainWindow):
         _restyle(self.privacy_title, "success" if local else "warning")
         self.privacy.setText("Nothing leaves this computer." if local
                              else "Transcript text, never audio, is sent to your AI service.")
+        self._follow_theme()
+        self._arrange()  # another key or sentence: the clearing follows the words
 
     @staticmethod
     def _is_local(url: str) -> bool:
@@ -812,7 +964,7 @@ class MainWindow(QMainWindow):
         return is_local_url(url)
 
     def show_stats(self, summary: dict) -> None:
-        """Fill the four tiles from Stats.summary(); numbers only, never text."""
+        """Fill the four figures from Stats.summary(); numbers only, never text."""
         for key, name in (("today", "words_today"), ("total", "words_total"), ("wpm", "wpm"),
                           ("saved", "minutes_saved")):
             self.stat_values[key].set_number(summary.get(name, 0))
@@ -929,9 +1081,14 @@ class VoiceCheckDialog(_Dialog):
         self.recordings: list = []
         self.rows: list[dict] = []
         self.chosen_model: str | None = None
-        self.setWindowTitle("Check which model understands you best")
-        self.resize(780, 600)
+        self.setWindowTitle("Compare models")
+        self.resize(780, 640)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 18)
+        layout.setSpacing(12)
+        title = QLabel("Which model understands you best?")
+        title.setObjectName("display")
+        layout.addWidget(title)
         layout.addWidget(_note("Read each sentence aloud in your normal voice, with the microphone you "
                                "dictate with. The recordings stay in memory and are deleted when this "
                                "window closes. Every downloaded model then transcribes them."))
@@ -1160,6 +1317,7 @@ class ModelsPanel(QWidget):
             card = QFrame()
             card.setObjectName("card")
             grid = QGridLayout(card)
+            grid.setContentsMargins(0, 12, 0, 14)
             title = QLabel(f"<b>{spec.label}</b>")
             best = QLabel("Best for this PC")
             best.setObjectName("badge")
@@ -1332,10 +1490,12 @@ class SettingsDialog(_Dialog):
         self.settings = settings
         self.result_settings = None
         self._wanted = download
-        self.setWindowTitle("Dictation settings")
-        self.resize(680, 640)
+        self.setWindowTitle("Settings")
+        self.resize(700, 660)
         layout = QVBoxLayout(self)
-        self.tabs = QTabWidget()
+        layout.setContentsMargins(0, 0, 0, 16)
+        layout.setSpacing(10)
+        self.tabs = StringTabs()
         self.tabs.addTab(self._general_tab(settings), "General")
         self.tabs.addTab(self._text_tab(settings), "Text")
         self.tabs.addTab(self._sound_tab(settings), "Output")
@@ -1358,7 +1518,10 @@ class SettingsDialog(_Dialog):
             else:
                 self.models_panel.start_download(download)
         layout.addWidget(self.tabs, 1)
-        layout.addWidget(_note("Settings stay on this computer. Changes apply to the next recording."))
+        foot = QHBoxLayout()
+        foot.setContentsMargins(24, 0, 24, 0)
+        foot.setSpacing(12)
+        foot.addWidget(_note("Settings stay on this computer. Changes apply to the next recording."), 1)
         buttons = QDialogButtonBox()
         self.save_button = GlowButton("Save")
         self.save_button.setObjectName("primary")
@@ -1366,7 +1529,8 @@ class SettingsDialog(_Dialog):
         buttons.addButton(GlowButton("Cancel"), QDialogButtonBox.ButtonRole.RejectRole)
         buttons.accepted.connect(self.save)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        foot.addWidget(buttons)
+        layout.addLayout(foot)
 
     @staticmethod
     def _page() -> tuple[QScrollArea, QVBoxLayout]:
@@ -1375,7 +1539,7 @@ class SettingsDialog(_Dialog):
         area.setFrameShape(QFrame.Shape.NoFrame)
         content = QWidget()
         page = QVBoxLayout(content)
-        page.setContentsMargins(14, 14, 14, 14)
+        page.setContentsMargins(24, 10, 24, 14)
         page.setSpacing(10)
         area.setWidget(content)
         return area, page
@@ -1816,7 +1980,7 @@ class SettingsDialog(_Dialog):
         self.autostart.setChecked(enabled)
         self.start_with_windows = None
         page.addWidget(self.autostart)
-        self.start_menu = Tick("Show Whistle Dictation in the Start menu")
+        self.start_menu = Tick("Show Whistle in the Start menu")
         self.start_menu.setChecked(system.start_menu_enabled(self.root))
         self.in_start_menu = None
         page.addWidget(self.start_menu)
@@ -1973,7 +2137,7 @@ class SelfTestDialog(_Dialog):
     def _row(self, layout: QVBoxLayout, name: str, title: str) -> QHBoxLayout:
         """One result card: a mark and a heading (plus any controls) and the explanation beneath."""
         card, card_layout = _card()
-        card_layout.setContentsMargins(16, 12, 16, 14)
+        card_layout.setContentsMargins(0, 12, 0, 14)
         card_layout.setSpacing(4)
         row = QHBoxLayout()
         row.setSpacing(12)
@@ -2142,7 +2306,7 @@ class SelfTestDialog(_Dialog):
 
         from . import __version__
 
-        lines = [f"Whistle Dictation {__version__} quick check", f"Windows {platform.version()}",
+        lines = [f"Whistle {__version__} quick check", f"Windows {platform.version()}",
                  f"Key: {self.settings.hotkey} ({self.settings.shortcut_mode})",
                  f"Insert by: {self.settings.insert_method}"]
         lines += [f"{name}: {state}: {detail}" for name, (state, detail) in self.results.items()]

@@ -651,7 +651,7 @@ class SingleInstance:
         handle, exists = api.create_mutex(self.name)
         if exists:
             api.close_handle(handle)
-            raise NativeError("Whistle Dictation is already running in this Windows session.")
+            raise NativeError("Whistle is already running in this Windows session.")
         self._handle = handle
         return self
 
