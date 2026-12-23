@@ -6,8 +6,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from whistle_dictation import audio as audio_module
-from whistle_dictation.audio import (
+from whistle import audio as audio_module
+from whistle.audio import (
     CapturedAudio,
     MicrophoneRecorder,
     input_devices,

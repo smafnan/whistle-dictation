@@ -37,7 +37,7 @@ WM_QUIT = 0x0012
 LLKHF_INJECTED = 0x10
 LLKHF_UP = 0x80
 REINSTALL_MS = 120_000
-_LOG = logging.getLogger("whistle_dictation")
+_LOG = logging.getLogger("whistle")
 
 
 @dataclass(frozen=True)

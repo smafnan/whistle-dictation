@@ -237,9 +237,9 @@ def main(argv: list[str] | None = None) -> int:
             from .system import adopt_old_name
             try:
                 for line in adopt_old_name(root):  # entries this copy made while it was called Whistle Dictation
-                    logging.getLogger("whistle_dictation").info("Old name, %s", line)
+                    logging.getLogger("whistle").info("Old name, %s", line)
             except Exception as exc:  # a leftover entry is never a reason not to start
-                logging.getLogger("whistle_dictation").warning("Old name, entries left as they are: %s",
+                logging.getLogger("whistle").warning("Old name, entries left as they are: %s",
                                                                type(exc).__name__)
         if not args.smoke_test:
             # What this computer's GPU can run is asked in the background, so that Settings and

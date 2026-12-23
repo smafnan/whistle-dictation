@@ -38,27 +38,27 @@ local pinned `models/` layout; use setup or the explicit download command.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/whistle_dictation/app.py` | Tray/UI controller and coordination of capture, recognition, and delivery |
-| `src/whistle_dictation/ui.py` | Main window (string, plate, key and the page under it), first-run guide, overlay pill, settings dialog, quick check and model comparison |
-| `src/whistle_dictation/theme.py` | Colour palettes (dark and light) and the stylesheet built from them |
-| `src/whistle_dictation/motion.py` | The frame clock and the springs every animation uses; switches motion off for tests and for Windows' reduced-motion setting |
-| `src/whistle_dictation/plate.py` | The plate of sand that fills the window: grain simulation, clearings for what stands on it, shapes the sand is asked to draw, and its widget |
-| `src/whistle_dictation/brand.py` | The mark (a W that is a standing wave, and a full stop): geometry, the three cuts by size, the icon |
-| `src/whistle_dictation/widgets.py` | Self-painted controls: buttons, checkboxes, the string that is the navigation and the tabs, key cap, counting numbers, history rows, page fade, title-bar tint |
-| `src/whistle_dictation/session.py` | State transitions, request identity, and stale-result rejection |
-| `src/whistle_dictation/audio.py` | Bounded microphone capture, resampling, silence handling, and segmentation |
-| `src/whistle_dictation/engine.py` | Single worker process, shared audio transport, deadlines, and cleanup |
-| `src/whistle_dictation/win32.py` | Key-combination shortcut, destination capture, caret position, Unicode input, and single-instance guard |
-| `src/whistle_dictation/keyhook.py` | Single-key shortcut (hold, double-tap, tap) through a low-level keyboard hook |
-| `src/whistle_dictation/language.py` | Spoken-language choice per recording and the matching style prompt |
-| `src/whistle_dictation/ovwhisper.py` | Whisper large-v3-turbo on an Intel GPU through OpenVINO GenAI |
-| `src/whistle_dictation/transcribecpp.py` | GGUF models (Cohere Transcribe 2 and its Nano) through transcribe.cpp on any GPU with a Vulkan driver; voice filter before decoding |
-| `src/whistle_dictation/stats.py` | Word and time counters (numbers only, no text) |
-| `src/whistle_dictation/config.py` | Validated settings and atomic persistence |
-| `src/whistle_dictation/text.py` | Conservative cleanup and non-cascading phrase replacements |
-| `src/whistle_dictation/runtime.py` | Pinned downloads, artifact verification, and local runtime environment |
-| `src/whistle_dictation/models.py` | Model catalog with pinned files, download and verification; what this computer's GPU can run, the first-start choice and its fallback |
-| `src/whistle_dictation/system.py` | Opt-in Windows integration: speaker mute, start with Windows and the Start menu shortcut; the app's taskbar identity |
+| `src/whistle/app.py` | Tray/UI controller and coordination of capture, recognition, and delivery |
+| `src/whistle/ui.py` | Main window (string, plate, key and the page under it), first-run guide, overlay pill, settings dialog, quick check and model comparison |
+| `src/whistle/theme.py` | Colour palettes (dark and light) and the stylesheet built from them |
+| `src/whistle/motion.py` | The frame clock and the springs every animation uses; switches motion off for tests and for Windows' reduced-motion setting |
+| `src/whistle/plate.py` | The plate of sand that fills the window: grain simulation, clearings for what stands on it, shapes the sand is asked to draw, and its widget |
+| `src/whistle/brand.py` | The mark (a W that is a standing wave, and a full stop): geometry, the three cuts by size, the icon |
+| `src/whistle/widgets.py` | Self-painted controls: buttons, checkboxes, the string that is the navigation and the tabs, key cap, counting numbers, history rows, page fade, title-bar tint |
+| `src/whistle/session.py` | State transitions, request identity, and stale-result rejection |
+| `src/whistle/audio.py` | Bounded microphone capture, resampling, silence handling, and segmentation |
+| `src/whistle/engine.py` | Single worker process, shared audio transport, deadlines, and cleanup |
+| `src/whistle/win32.py` | Key-combination shortcut, destination capture, caret position, Unicode input, and single-instance guard |
+| `src/whistle/keyhook.py` | Single-key shortcut (hold, double-tap, tap) through a low-level keyboard hook |
+| `src/whistle/language.py` | Spoken-language choice per recording and the matching style prompt |
+| `src/whistle/ovwhisper.py` | Whisper large-v3-turbo on an Intel GPU through OpenVINO GenAI |
+| `src/whistle/transcribecpp.py` | GGUF models (Cohere Transcribe 2 and its Nano) through transcribe.cpp on any GPU with a Vulkan driver; voice filter before decoding |
+| `src/whistle/stats.py` | Word and time counters (numbers only, no text) |
+| `src/whistle/config.py` | Validated settings and atomic persistence |
+| `src/whistle/text.py` | Conservative cleanup and non-cascading phrase replacements |
+| `src/whistle/runtime.py` | Pinned downloads, artifact verification, and local runtime environment |
+| `src/whistle/models.py` | Model catalog with pinned files, download and verification; what this computer's GPU can run, the first-start choice and its fallback |
+| `src/whistle/system.py` | Opt-in Windows integration: speaker mute, start with Windows and the Start menu shortcut; the app's taskbar identity |
 | `tests/` | Audio, settings, formatting, state, native adapter, controller, worker, motion and sand contracts |
 | `scripts/` | Verification, packaging, preview, icon, and license collection helpers |
 | `assets/whistle.ico` | Icon of the executable, written by `scripts/make_icon.py` |
@@ -85,7 +85,7 @@ For console diagnostics or a temporary shortcut override:
 
 ```powershell
 $env:PYTHONPATH = Join-Path $PWD 'src'
-.\.venv\Scripts\python.exe -m whistle_dictation --hotkey Ctrl+Alt+Shift+F12
+.\.venv\Scripts\python.exe -m whistle --hotkey Ctrl+Alt+Shift+F12
 ```
 
 Choose an available combination. The override affects this launch; subsequent
@@ -130,9 +130,9 @@ drivers, browser field identity, or native insertion compatibility.
 
 ```powershell
 $env:PYTHONPATH = Join-Path $PWD 'src'
-.\.venv\Scripts\python.exe -m whistle_dictation --doctor
-.\.venv\Scripts\python.exe -m whistle_dictation --smoke-test
-.\.venv\Scripts\python.exe -m whistle_dictation --transcribe .\sample.wav
+.\.venv\Scripts\python.exe -m whistle --doctor
+.\.venv\Scripts\python.exe -m whistle --smoke-test
+.\.venv\Scripts\python.exe -m whistle --transcribe .\sample.wav
 ```
 
 | Command | What it checks |
@@ -304,7 +304,7 @@ that merely duplicate implementation details.
 ## Documentation and version maintenance
 
 The package version is declared in `pyproject.toml` and
-`src/whistle_dictation/__init__.py`. Keep them aligned with the release tag and
+`src/whistle/__init__.py`. Keep them aligned with the release tag and
 release notes. Document behavior that users can actually exercise, and distinguish
 automated contracts, synthetic speech, and manual desktop evidence.
 

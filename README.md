@@ -17,9 +17,9 @@ Whistle model are available in Settings.
 
 **Version 0.7.0 · Experimental · Windows AMD64**
 
-[Download Windows release](https://github.com/smafnan/whistle-dictation/releases/latest)
+[Download Windows release](https://github.com/smafnan/whistle/releases/latest)
 · [User guide](docs/USER_GUIDE.md)
-· [Report an issue](https://github.com/smafnan/whistle-dictation/issues)
+· [Report an issue](https://github.com/smafnan/whistle/issues)
 
 ![Whistle desktop interface](docs/app-preview.png)
 
@@ -78,7 +78,7 @@ Live text while you speak, meeting captions and model fine-tuning remain future 
 ### Portable Windows release
 
 1. Download the latest `Whistle-v*-windows-x64.zip` from
-   [GitHub Releases](https://github.com/smafnan/whistle-dictation/releases/latest).
+   [GitHub Releases](https://github.com/smafnan/whistle/releases/latest).
 2. Extract the entire archive to a folder you can write to. Keep the executable,
    `_internal/`, `models/`, and supporting files together.
 3. Open **Whistle.exe** and wait for **Ready**.
@@ -101,8 +101,8 @@ but ARM64 execution has not been validated by this project.
 Clone the repository into a writable directory, open PowerShell there, and run:
 
 ```powershell
-git clone https://github.com/smafnan/whistle-dictation.git
-Set-Location whistle-dictation
+git clone https://github.com/smafnan/whistle.git
+Set-Location whistle
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Setup.ps1 -SkipDev
 .\Run.cmd
 ```
@@ -215,7 +215,7 @@ is established by the synthetic speech results.
 For development, run `Setup.ps1` without `-SkipDev`, then follow the
 [development guide](docs/DEVELOPMENT.md). The app takes its name from Cactus Whistle,
 the first speech model it ran; it is an independent Windows application. The Python
-package and this repository keep the name `whistle-dictation`.
+package, the command and this repository are called `whistle` as well.
 
 ## License
 

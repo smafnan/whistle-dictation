@@ -26,7 +26,7 @@ from PySide6.QtCore import QObject
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 VERBS = {"toggle", "toggle-ai", "cancel", "show"}
-_LOG = logging.getLogger("whistle_dictation")
+_LOG = logging.getLogger("whistle")
 
 
 def server_name() -> str:

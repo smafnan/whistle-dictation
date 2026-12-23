@@ -159,8 +159,8 @@ From the source repository root, after setup, run:
 
 ```powershell
 $env:PYTHONPATH = Join-Path $PWD 'src'
-.\.venv\Scripts\python.exe -m whistle_dictation --doctor
-.\.venv\Scripts\python.exe -m whistle_dictation --smoke-test
+.\.venv\Scripts\python.exe -m whistle --doctor
+.\.venv\Scripts\python.exe -m whistle --smoke-test
 ```
 
 The doctor verifies model/runtime hashes and loads the speech model the app uses
@@ -177,7 +177,7 @@ the documented way to obtain visible diagnostic output in a console.
 To isolate recognition on an existing short WAV file:
 
 ```powershell
-.\.venv\Scripts\python.exe -m whistle_dictation --transcribe .\sample.wav
+.\.venv\Scripts\python.exe -m whistle --transcribe .\sample.wav
 ```
 
 This diagnostic prints raw recognition output without applying the app's saved
@@ -210,7 +210,7 @@ the tray app's long-recording segmentation is not applied by this command.
 
 ## Report a problem
 
-Open an [issue](https://github.com/smafnan/whistle-dictation/issues) with the app
+Open an [issue](https://github.com/smafnan/whistle/issues) with the app
 version, Windows version and architecture, installation method, steps to reproduce,
 expected result, actual status message, and destination application/version if
 insertion is involved. Mention whether **Test microphone**, Notepad insertion,

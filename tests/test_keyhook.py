@@ -7,9 +7,9 @@ import time
 
 import pytest
 
-from whistle_dictation import keyhook
-from whistle_dictation.keyhook import KeyHook, key_from_vkey, parse_key
-from whistle_dictation.win32 import NativeError
+from whistle import keyhook
+from whistle.keyhook import KeyHook, key_from_vkey, parse_key
+from whistle.win32 import NativeError
 
 RCTRL, F8, CAPS, KEY_C = 0xA3, 0x77, 0x14, 0x43
 

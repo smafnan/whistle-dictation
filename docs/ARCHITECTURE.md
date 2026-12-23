@@ -9,9 +9,10 @@ weights" mean Cactus Whistle, the 17 MB speech model the app took its name from.
 **Name.** Everything a user sees says Whistle: `Whistle.exe`, `dist\Whistle`,
 `Whistle.spec`, `Whistle-v<version>-windows-x64.zip`, the Start menu shortcut
 `Whistle.lnk`, the `Run` value `Whistle` and the AppUserModelID `Whistle.App`.
-The Python package `whistle_dictation`, the distribution `whistle-dictation` and
-the repository keep their names, and so does the model identifier `whistle` in
-`settings.json`; its label is now *Cactus Whistle*.
+The Python package, the distribution with its command and the repository are
+called `whistle` too (until 0.6.0: `whistle_dictation` and `whistle-dictation`).
+The model identifier `whistle` in `settings.json` is unchanged; its label is now
+*Cactus Whistle*.
 
 **One copy at a time, old or new.** The single-instance lock
 (`Local\WhistleDictation.SingleInstance`) and the control pipe

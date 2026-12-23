@@ -8,9 +8,9 @@ import urllib.error
 
 import pytest
 
-from whistle_dictation import postprocess
-from whistle_dictation.config import Settings
-from whistle_dictation.postprocess import PostprocessError
+from whistle import postprocess
+from whistle.config import Settings
+from whistle.postprocess import PostprocessError
 
 
 class FakeOpener:

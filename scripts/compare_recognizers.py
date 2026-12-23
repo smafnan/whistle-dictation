@@ -21,11 +21,11 @@ from pathlib import Path
 
 import numpy as np
 
-from whistle_dictation.audio import CapturedAudio, to_16khz
-from whistle_dictation.config import Settings
-from whistle_dictation.engine import load_recognizer, recognize_samples
-from whistle_dictation.evaluation import score_words, summarize_cases
-from whistle_dictation.models import CATALOG
+from whistle.audio import CapturedAudio, to_16khz
+from whistle.config import Settings
+from whistle.engine import load_recognizer, recognize_samples
+from whistle.evaluation import score_words, summarize_cases
+from whistle.models import CATALOG
 
 # Each catalog model, plus Turbo with greedy decoding for latency comparisons.
 VARIANTS = {**{model_id: (model_id, None) for model_id in CATALOG}, "turbo-beam1": ("turbo", 1)}

@@ -7,7 +7,7 @@ models do not belong in a commit.
 
 ## Prepare a release
 
-1. Update `pyproject.toml`, `src/whistle_dictation/__init__.py`, and `CHANGELOG.md`
+1. Update `pyproject.toml`, `src/whistle/__init__.py`, and `CHANGELOG.md`
    to the same version. Record validation and known limitations accurately.
 2. Install pinned development dependencies with `Setup.ps1` on Windows AMD64.
 3. Run lint and unit tests, native doctor, offscreen smoke, and relevant acceptance
@@ -35,7 +35,7 @@ portable ZIP and checksum file as assets. Use the corresponding changelog entry
 as the basis for release notes, including the early-release status and remaining
 manual desktop validation.
 
-Repository: https://github.com/smafnan/whistle-dictation
+Repository: https://github.com/smafnan/whistle
 
 Do not overwrite an existing version's assets or move a published tag to different
 source. Correct a published release with a new version. Tag creation, pushes,
@@ -51,7 +51,7 @@ models it must also include `licenses/Cohere-Transcribe-Apache-2.0.txt`,
 `licenses/Parakeet-CC-BY-4.0-NOTICE.txt`. `scripts/collect_licenses.py` copies
 them during the build, and `scripts/PackageRelease.ps1` stops when one is missing.
 Verify all local native artifacts before assembly. Upstream revisions and SHA256
-pins are in `src/whistle_dictation/runtime.py`, `src/whistle_dictation/models.py`
+pins are in `src/whistle/runtime.py`, `src/whistle/models.py`
 and `docs/runtime-findings.md`.
 
 The project does not currently provide reproducible byte-for-byte executable

@@ -1,7 +1,7 @@
 """Text-based choice between the languages a user speaks."""
 import pytest
 
-from whistle_dictation.language import choose_language, text_language
+from whistle.language import choose_language, text_language
 
 
 @pytest.mark.parametrize("text,expected", [

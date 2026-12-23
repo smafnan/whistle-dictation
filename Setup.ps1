@@ -29,15 +29,15 @@ try {
     & $pythonPath -m pip install --disable-pip-version-check -r $requirements
     if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
     if (-not $SkipModel) {
-        & $pythonPath -m whistle_dictation --download-model
+        & $pythonPath -m whistle --download-model
         if ($LASTEXITCODE -ne 0) { throw 'Cactus Whistle runtime download failed. Setup stopped; Run.cmd is not ready.' }
-        & $pythonPath -m whistle_dictation --download-turbo
+        & $pythonPath -m whistle --download-turbo
         if ($LASTEXITCODE -ne 0) { throw 'Whisper Turbo download failed. Setup stopped; Run.cmd is not ready.' }
-        & $pythonPath -m whistle_dictation --download-parakeet
+        & $pythonPath -m whistle --download-parakeet
         if ($LASTEXITCODE -ne 0) { throw 'Parakeet download failed. Setup stopped; Run.cmd is not ready.' }
-        & $pythonPath -m whistle_dictation --download-gpu
+        & $pythonPath -m whistle --download-gpu
         if ($LASTEXITCODE -ne 0) { Write-Warning 'A GPU speech model could not be downloaded; the CPU models still work. Download it later in Settings > Models.' }
-        & $pythonPath -m whistle_dictation --doctor
+        & $pythonPath -m whistle --doctor
         if ($LASTEXITCODE -ne 0) { throw 'Model/runtime checks failed. Setup stopped; see the doctor output above.' }
     }
     Write-Host 'Setup complete. Run Run.cmd, click into any textbox, hold Right Ctrl and speak; double-tap Right Ctrl for hands-free. On its first start the app uses the best model this computer can run; if you used an earlier version, choose the new model under Settings > General > Speech model.'

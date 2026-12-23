@@ -4,10 +4,10 @@ import unicodedata
 
 import pytest
 
-from whistle_dictation import config
-from whistle_dictation.config import ConfigError, Settings, load_settings, save_settings
-from whistle_dictation.session import Session, State
-from whistle_dictation.text import format_transcript
+from whistle import config
+from whistle.config import ConfigError, Settings, load_settings, save_settings
+from whistle.session import Session, State
+from whistle.text import format_transcript
 
 
 def test_settings_unicode_roundtrip_and_missing_defaults(tmp_path):
@@ -251,7 +251,7 @@ def test_sleeping_session_wakes_only_through_early_start_or_ready():
 @pytest.mark.parametrize("spec,canonical", [("rightctrl", "RightCtrl"), ("Caps Lock", "CapsLock"), ("f8", "F8"),
                                             ("F23", "Copilot"), ("menu", "Menu"), ("ctrl+alt+space", "Ctrl+Alt+Space")])
 def test_single_keys_and_chords_are_both_valid_shortcuts(spec, canonical):
-    from whistle_dictation.keyhook import canonical_shortcut
+    from whistle.keyhook import canonical_shortcut
 
     assert canonical_shortcut(spec) == canonical
     assert replace(Settings(), hotkey=spec).validate().hotkey == spec

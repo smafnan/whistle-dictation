@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import time
 
-from whistle_dictation.stats import TYPING_WPM, Stats
+from whistle.stats import TYPING_WPM, Stats
 
 DAY = time.mktime((2026, 3, 10, 12, 0, 0, 0, 0, -1))
 NEXT_DAY = DAY + 86400

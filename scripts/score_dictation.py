@@ -5,7 +5,7 @@ import argparse
 import json
 from pathlib import Path
 
-from whistle_dictation.evaluation import summarize_accent_cases, summarize_cases
+from whistle.evaluation import summarize_accent_cases, summarize_cases
 
 
 def main() -> int:

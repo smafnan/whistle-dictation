@@ -10,7 +10,7 @@ if (-not (Test-Path -LiteralPath $pythonPath)) {
     throw 'Run Setup.ps1 first.'
 }
 $env:PYTHONPATH = Join-Path $projectRoot 'src'
-$launchArgs = @('-m', 'whistle_dictation')
+$launchArgs = @('-m', 'whistle')
 if ($Hidden) { $launchArgs += '--hidden' }
 & $pythonPath @launchArgs
 if ($LASTEXITCODE -ne 0) { throw 'Whistle exited with an error. Check data\app.log.' }

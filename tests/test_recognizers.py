@@ -9,9 +9,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from whistle_dictation import engine, feedback, models, parakeet, runtime, vad, whisper
-from whistle_dictation.audio import CapturedAudio
-from whistle_dictation.config import RECOGNIZERS, Settings
+from whistle import engine, feedback, models, parakeet, runtime, vad, whisper
+from whistle.audio import CapturedAudio
+from whistle.config import RECOGNIZERS, Settings
 
 
 class FakeWhisperModel:
@@ -429,7 +429,7 @@ class ScriptedPipeline:
 
 
 def openvino_with(pipeline):
-    from whistle_dictation import ovwhisper
+    from whistle import ovwhisper
 
     recognizer = object.__new__(ovwhisper.OpenVinoWhisperRecognizer)
     recognizer.pipe = pipeline
@@ -472,7 +472,7 @@ def test_gpu_whisper_never_decodes_silence(monkeypatch):
 
 
 def test_style_prompt_follows_spoken_languages_and_is_bounded():
-    from whistle_dictation.language import PROMPT_LIMIT, style_prompt
+    from whistle.language import PROMPT_LIMIT, style_prompt
 
     assert style_prompt(["de"], []) == "Hallo, wie geht es Ihnen?"
     assert style_prompt([], []) == "Hello, how are you?"
@@ -531,7 +531,7 @@ def test_gpu_probes_of_one_run_share_one_time_limit(monkeypatch):
 
 
 def test_gpu_probe_child_reports_devices_and_always_answers(monkeypatch):
-    from whistle_dictation import transcribecpp
+    from whistle import transcribecpp
 
     sent = []
     pipe = SimpleNamespace(send=sent.append, close=lambda: None)
@@ -586,7 +586,7 @@ def test_gpu_probe_does_not_wait_for_a_child_that_died_at_start(monkeypatch):
 
 
 def test_gpu_model_loader_passes_the_compile_cache(tmp_path, monkeypatch):
-    from whistle_dictation import ovwhisper
+    from whistle import ovwhisper
 
     built = []
     monkeypatch.setattr(models, "verify", lambda root, selected: tmp_path / selected)
@@ -605,7 +605,7 @@ class FakeGgufSession:
 
 
 def gguf_with(session, languages=("en", "de")):
-    from whistle_dictation import transcribecpp
+    from whistle import transcribecpp
 
     recognizer = object.__new__(transcribecpp.GgufRecognizer)
     recognizer.session, recognizer.languages = session, frozenset(languages)
@@ -681,7 +681,7 @@ def model_file(tmp_path, size):
 def test_gguf_model_loads_on_the_gpu_and_warms_up(tmp_path, monkeypatch):
     import sys
 
-    from whistle_dictation import transcribecpp
+    from whistle import transcribecpp
 
     gpu = device("Intel(R) Arc(TM) 140V GPU (16GB)", "igpu", ARC[1])
     built = fake_engine([gpu, device("CPU", "cpu")])
@@ -699,7 +699,7 @@ def test_gguf_model_loads_on_the_gpu_and_warms_up(tmp_path, monkeypatch):
 def test_gguf_model_still_loads_when_only_the_long_warm_up_runs_out_of_memory(tmp_path, monkeypatch):
     import sys
 
-    from whistle_dictation import transcribecpp
+    from whistle import transcribecpp
 
     built = fake_engine([device("Small card", "gpu", 0)])
     monkeypatch.setitem(sys.modules, "transcribe_cpp", built.module)
@@ -720,7 +720,7 @@ def test_gguf_model_still_loads_when_only_the_long_warm_up_runs_out_of_memory(tm
 def test_gguf_model_needs_a_gpu(tmp_path, monkeypatch):
     import sys
 
-    from whistle_dictation import transcribecpp
+    from whistle import transcribecpp
 
     monkeypatch.setitem(sys.modules, "transcribe_cpp", fake_engine([device("CPU", "cpu")]).module)
     assert transcribecpp.gpu_name() is None and transcribecpp.gpu_devices() == []
@@ -736,7 +736,7 @@ def test_gguf_model_needs_a_gpu(tmp_path, monkeypatch):
 def test_gguf_model_prefers_a_graphics_card_with_room_for_it(tmp_path, monkeypatch):
     import sys
 
-    from whistle_dictation import transcribecpp
+    from whistle import transcribecpp
 
     small_card = device("Small card", "gpu", 2_000_000_000)
     built_in = device("Built-in GPU", "igpu", 16_000_000_000)
@@ -756,7 +756,7 @@ def test_gguf_model_prefers_a_graphics_card_with_room_for_it(tmp_path, monkeypat
 def test_gguf_model_too_big_for_the_gpu_says_what_to_do(tmp_path, monkeypatch):
     import sys
 
-    from whistle_dictation import transcribecpp
+    from whistle import transcribecpp
 
     monkeypatch.setitem(sys.modules, "transcribe_cpp", fake_engine([device("Small card", "gpu", 1_000)]).module)
     with pytest.raises(RuntimeError, match="graphics memory.*Choose Small model or a CPU model"):
@@ -891,7 +891,7 @@ def no_loading_here(monkeypatch):
 def test_doctor_checks_the_model_the_first_start_will_use(tmp_path, monkeypatch, capsys):
     import json
 
-    from whistle_dictation import __main__ as main_module, audio
+    from whistle import __main__ as main_module, audio
 
     present = {"cohere_nano", "turbo_gpu", "turbo"}
     monkeypatch.setattr(models, "installed", lambda root, model_id: model_id in present)
@@ -936,7 +936,7 @@ def test_doctor_checks_the_model_the_first_start_will_use(tmp_path, monkeypatch,
 def test_doctor_stops_at_a_cpu_model_that_cannot_load(tmp_path, monkeypatch, capsys):
     import json
 
-    from whistle_dictation import __main__ as main_module, audio
+    from whistle import __main__ as main_module, audio
 
     monkeypatch.setattr(models, "installed", lambda root, model_id: model_id in {"cohere_nano", "turbo"})
     gpus_here(monkeypatch, gguf=[ARC])
@@ -960,7 +960,7 @@ def test_doctor_stops_at_a_cpu_model_that_cannot_load(tmp_path, monkeypatch, cap
 def test_doctor_report_survives_output_in_a_legacy_code_page(tmp_path, monkeypatch):
     import json
 
-    from whistle_dictation import __main__ as main_module, audio
+    from whistle import __main__ as main_module, audio
 
     monkeypatch.setattr(models, "installed", lambda root, model_id: model_id in {"cohere_nano", "turbo"})
     gpus_here(monkeypatch, gguf=[ARC])
@@ -1003,9 +1003,9 @@ class ScriptedService:
 
 
 def test_doctor_worker_check_loads_and_listens_in_the_worker(tmp_path, monkeypatch):
-    from whistle_dictation import __main__ as main_module
-    from whistle_dictation.audio import is_silent, to_16khz
-    from whistle_dictation.config import Settings
+    from whistle import __main__ as main_module
+    from whistle.audio import is_silent, to_16khz
+    from whistle.config import Settings
 
     monkeypatch.setattr(engine, "EngineService", ScriptedService)
     monkeypatch.setattr(main_module.time, "sleep", lambda seconds: None)
@@ -1032,7 +1032,7 @@ def test_doctor_worker_check_loads_and_listens_in_the_worker(tmp_path, monkeypat
 
 
 def test_doctor_worker_check_reports_why_a_model_did_not_start(tmp_path, monkeypatch):
-    from whistle_dictation import __main__ as main_module
+    from whistle import __main__ as main_module
 
     # A real speech worker: the model is not installed in this empty folder.
     assert "not installed" in main_module.worker_check(tmp_path, "cohere_nano")["error"]
@@ -1049,7 +1049,7 @@ def test_doctor_worker_check_reports_why_a_model_did_not_start(tmp_path, monkeyp
 
 
 def test_intel_gpu_model_without_an_intel_gpu_names_the_cpu_models(tmp_path, monkeypatch):
-    from whistle_dictation import ovwhisper
+    from whistle import ovwhisper
 
     core = SimpleNamespace(available_devices=["CPU"])
     monkeypatch.setattr(ovwhisper, "_openvino", lambda: (SimpleNamespace(Core=lambda: core), None))
@@ -1059,7 +1059,7 @@ def test_intel_gpu_model_without_an_intel_gpu_names_the_cpu_models(tmp_path, mon
 
 
 def test_gguf_model_loader_opens_the_pinned_file(tmp_path, monkeypatch):
-    from whistle_dictation import transcribecpp
+    from whistle import transcribecpp
 
     built = []
     monkeypatch.setattr(models, "verify", lambda root, selected: tmp_path / selected)

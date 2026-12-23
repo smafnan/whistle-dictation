@@ -9,8 +9,8 @@ import pytest  # noqa: E402
 from PySide6.QtGui import QColor  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from whistle_dictation import theme, ui  # noqa: E402
-from whistle_dictation.config import Settings  # noqa: E402
+from whistle import theme, ui  # noqa: E402
+from whistle.config import Settings  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -46,7 +46,7 @@ def test_every_text_colour_is_readable_on_its_backgrounds(palette):
 
 @pytest.mark.parametrize("palette", [theme.DARK, theme.LIGHT], ids=["dark", "light"])
 def test_history_rows_and_the_offer_are_readable(palette):
-    from whistle_dictation.widgets import blend
+    from whistle.widgets import blend
 
     def label(tone: str) -> str:  # the small label of a history row: its tone at 14 % on the surface
         return blend(palette.surface, tone, 0.14).name()
@@ -59,7 +59,7 @@ def test_history_rows_and_the_offer_are_readable(palette):
 
 
 def test_a_tick_is_a_checkbox_that_draws_itself(application):
-    from whistle_dictation.widgets import Tick
+    from whistle.widgets import Tick
 
     box = Tick("German")
     try:
@@ -81,8 +81,8 @@ def test_a_tick_is_a_checkbox_that_draws_itself(application):
 def test_history_rows_show_time_words_model_and_what_went_differently(application):
     import time
 
-    from whistle_dictation.history import HistoryEntry
-    from whistle_dictation.widgets import HistoryRows
+    from whistle.history import HistoryEntry
+    from whistle.widgets import HistoryRows
 
     window = ui.MainWindow()
     try:

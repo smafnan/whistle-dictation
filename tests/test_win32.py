@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from whistle_dictation import win32
+from whistle import win32
 
 
 class FakeAPI:

@@ -8,7 +8,7 @@ and integrity checks deliberately. No fine-tuned checkpoint is supplied in this 
 
 Setup also downloads the pinned Whisper large-v3-turbo CTranslate2 model to
 `whisper-large-v3-turbo/`. Its model files are approximately 1.62 GB; its revision
-and file hashes are recorded in `src/whistle_dictation/models.py`. The
+and file hashes are recorded in `src/whistle/models.py`. The
 checkpoint's MIT license is `WHISPER-MIT-LICENSE.txt`.
 
 On a computer with an Intel GPU, setup also downloads the OpenVINO INT8 export of
@@ -23,14 +23,14 @@ Transcribe 2 Nano to `cohere-transcribe-2.0-nano/`
 from the Hugging Face repositories `handy-computer/cohere-transcribe-2.0-nano-gguf`
 and `handy-computer/cohere-transcribe-2.0-gguf`, licensed Apache-2.0, and run on
 the GPU through transcribe.cpp. Their revisions and SHA256 are recorded in
-`src/whistle_dictation/models.py` and checked before loading. The attribution is
+`src/whistle/models.py` and checked before loading. The attribution is
 `COHERE-NOTICE.txt`.
 
 Setup also downloads the pinned Parakeet TDT 0.6B v3 ONNX INT8 files to
 `parakeet-tdt-0.6b-v3/` (about 0.67 GB). Settings → Models can add Parakeet TDT
 0.6B v2 (`parakeet-tdt-0.6b-v2/`, English) and Whisper small
 (`faster-whisper-small/`). Revisions and the SHA256 of every file are recorded in
-`src/whistle_dictation/models.py`. The Parakeet models are NVIDIA's,
+`src/whistle/models.py`. The Parakeet models are NVIDIA's,
 licensed CC BY 4.0; the attribution is `PARAKEET-NOTICE.txt`. Downloaded weights and
 native binaries are excluded from Git history.
 

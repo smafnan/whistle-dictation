@@ -34,7 +34,7 @@ from .postprocess import postprocess
 from .win32 import (KEYEVENTF_KEYUP, GlobalHotkey, NativeError, capture_target, caret_position,
                     insert_text)
 
-LOGGER = logging.getLogger("whistle_dictation")
+LOGGER = logging.getLogger("whistle")
 # Target of a dictation that began where no text field could be identified: the
 # field that has the keyboard when the text is ready is used instead.
 LATER = "later"

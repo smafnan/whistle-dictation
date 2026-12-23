@@ -17,8 +17,8 @@ from PySide6.QtGui import QColor, QEnterEvent, QMouseEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
-from whistle_dictation import brand, motion, plate, theme, ui, widgets  # noqa: E402
-from whistle_dictation.config import Settings  # noqa: E402
+from whistle import brand, motion, plate, theme, ui, widgets  # noqa: E402
+from whistle.config import Settings  # noqa: E402
 
 FRAME = 1 / 60
 

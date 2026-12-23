@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QBuffer, QIODevice
 from PySide6.QtGui import QGuiApplication
 
-from whistle_dictation.brand import icon_pixmap
+from whistle.brand import icon_pixmap
 
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 

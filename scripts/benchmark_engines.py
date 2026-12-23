@@ -22,10 +22,10 @@ from pathlib import Path
 
 import numpy as np
 
-from whistle_dictation import models
-from whistle_dictation.config import Settings
-from whistle_dictation.engine import recognize_detailed
-from whistle_dictation.evaluation import score_words
+from whistle import models
+from whistle.config import Settings
+from whistle.engine import recognize_detailed
+from whistle.evaluation import score_words
 
 
 def read_clips(manifest: Path, limit: int | None) -> list[dict]:

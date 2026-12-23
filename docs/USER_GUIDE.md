@@ -388,7 +388,7 @@ A second launch controls the running copy instead of opening another one:
 | `Whistle.exe --cancel` | Cancel the current dictation |
 | `Whistle.exe` | Show the running app's window |
 
-In a source installation use `.\.venv\Scripts\python.exe -m whistle_dictation`
+In a source installation use `.\.venv\Scripts\python.exe -m whistle`
 with the same flags. If the app is not running, `--toggle` starts it and begins
 dictating. Only your Windows user account can send these commands.
 

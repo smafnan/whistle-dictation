@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from test_win32 import FakeAPI
 
-from whistle_dictation import clipboard, win32
+from whistle import clipboard, win32
 
 
 class FakeClipboard:

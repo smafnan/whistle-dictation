@@ -14,7 +14,7 @@ import pytest  # noqa: E402
 from PySide6.QtCore import QCoreApplication  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from whistle_dictation import control, system  # noqa: E402
+from whistle import control, system  # noqa: E402
 
 
 class FakeKey:
@@ -246,7 +246,7 @@ def deliver(name, payload_or_verb, received, expected_count):
 
 def test_control_socket_delivers_known_commands_only(qt):
     received = []
-    name = f"WhistleDictationTest.{uuid.uuid4().hex}"
+    name = f"WhistleTest.{uuid.uuid4().hex}"
     server = control.ControlServer(received.append, name=name)
     try:
         assert server.listening
@@ -263,7 +263,7 @@ def test_control_socket_delivers_known_commands_only(qt):
 
 
 def test_send_command_reports_when_no_instance_is_running(qt):
-    assert control.send_command("show", name=f"WhistleDictationTest.{uuid.uuid4().hex}", timeout_ms=200) is False
+    assert control.send_command("show", name=f"WhistleTest.{uuid.uuid4().hex}", timeout_ms=200) is False
     with pytest.raises(ValueError):
         control.send_command("format-disk")
 
@@ -286,10 +286,10 @@ def ask_version(name: str) -> str | None:
 
 
 def test_running_copy_says_its_version_and_an_old_copy_says_nothing(qt):
-    from whistle_dictation import __version__
+    from whistle import __version__
 
     received = []
-    name = f"WhistleDictationTest.{uuid.uuid4().hex}"
+    name = f"WhistleTest.{uuid.uuid4().hex}"
     assert control.running_version(name, 300) is None  # nobody is running
     server = control.ControlServer(received.append, name=name)
     try:
@@ -314,7 +314,7 @@ def test_running_copy_says_its_version_and_an_old_copy_says_nothing(qt):
 
 
 def test_second_launch_names_the_old_copy_or_hands_over_to_the_new_one(monkeypatch):
-    from whistle_dictation import __main__ as main_module
+    from whistle import __main__ as main_module
 
     answers, sent, told = [], [], []
     monkeypatch.setattr(control, "running_version", lambda *args, **kwargs: answers.pop(0))

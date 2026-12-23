@@ -1,6 +1,6 @@
 import pytest
 
-from whistle_dictation.evaluation import score_words, summarize_accent_cases, summarize_cases
+from whistle.evaluation import score_words, summarize_accent_cases, summarize_cases
 
 
 def test_scores_substitutions_deletions_and_insertions():

@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "whistle-dictation"
+name = "whistle"
 version = "0.7.0"
 description = "Local Windows dictation with one key: offline Whisper, Parakeet or Cactus Whistle models"
 readme = "README.md"
@@ -26,13 +26,13 @@ dependencies = [
 dev = ["pytest>=8,<10", "ruff>=0.9,<1", "pyinstaller>=6.11,<7"]
 
 [project.urls]
-Homepage = "https://github.com/smafnan/whistle-dictation"
-Documentation = "https://github.com/smafnan/whistle-dictation/tree/main/docs"
-Issues = "https://github.com/smafnan/whistle-dictation/issues"
-Releases = "https://github.com/smafnan/whistle-dictation/releases"
+Homepage = "https://github.com/smafnan/whistle"
+Documentation = "https://github.com/smafnan/whistle/tree/main/docs"
+Issues = "https://github.com/smafnan/whistle/issues"
+Releases = "https://github.com/smafnan/whistle/releases"
 
 [project.scripts]
-whistle-dictation = "whistle_dictation.__main__:main"
+whistle = "whistle.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

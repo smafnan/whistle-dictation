@@ -9,11 +9,11 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QApplication
 
-from whistle_dictation.config import Settings
-from whistle_dictation.history import HistoryEntry
-from whistle_dictation import motion, theme
-from whistle_dictation.theme import DARK, stylesheet
-from whistle_dictation.ui import MainWindow
+from whistle.config import Settings
+from whistle.history import HistoryEntry
+from whistle import motion, theme
+from whistle.theme import DARK, stylesheet
+from whistle.ui import MainWindow
 
 
 def main():

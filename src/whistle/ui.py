@@ -1293,7 +1293,7 @@ def download_command(root: Path, model_id: str) -> tuple[str, list[str]]:
     """Run this app's own downloader in a child process (cancellable, network-enabled)."""
     if getattr(sys, "frozen", False):
         return sys.executable, ["--root", str(root), "--download", model_id]
-    return sys.executable, ["-m", "whistle_dictation", "--root", str(root), "--download", model_id]
+    return sys.executable, ["-m", "whistle", "--root", str(root), "--download", model_id]
 
 
 class ModelsPanel(QWidget):

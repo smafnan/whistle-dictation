@@ -9,10 +9,10 @@ import wave
 
 import numpy as np
 
-from whistle_dictation.audio import CapturedAudio
-from whistle_dictation.config import Settings
-from whistle_dictation.engine import transcribe_recording
-from whistle_dictation.runtime import configure_environment, verify_runtime
+from whistle.audio import CapturedAudio
+from whistle.config import Settings
+from whistle.engine import transcribe_recording
+from whistle.runtime import configure_environment, verify_runtime
 
 
 def word_error_rate(reference: str, hypothesis: str) -> float:

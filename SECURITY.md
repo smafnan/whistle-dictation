@@ -7,7 +7,7 @@ be updated before reporting a problem that has already been corrected.
 
 ## Reporting a vulnerability
 
-Use [GitHub private vulnerability reporting](https://github.com/smafnan/whistle-dictation/security/advisories/new)
+Use [GitHub private vulnerability reporting](https://github.com/smafnan/whistle/security/advisories/new)
 when enabled. Do not put credentials, private speech recordings, or sensitive
 transcripts into a public issue. If private reporting is unavailable, open an issue
 requesting a private reporting channel without including exploit details.

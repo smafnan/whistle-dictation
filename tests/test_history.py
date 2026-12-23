@@ -6,11 +6,11 @@ import json
 import numpy as np
 import pytest
 
-from whistle_dictation import history as history_module
-from whistle_dictation.audio import CapturedAudio
-from whistle_dictation.config import Settings
-from whistle_dictation.history import History, HistoryEntry
-from whistle_dictation.sidecar import SideRunner
+from whistle import history as history_module
+from whistle.audio import CapturedAudio
+from whistle.config import Settings
+from whistle.history import History, HistoryEntry
+from whistle.sidecar import SideRunner
 
 
 def entry(text, seconds=1.0, model="turbo"):

@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from whistle_dictation.evaluation import score_words
+from whistle.evaluation import score_words
 
 
 def decode(path: Path) -> np.ndarray:

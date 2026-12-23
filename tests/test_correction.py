@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from whistle_dictation import correction
-from whistle_dictation.correction import apply_vocabulary, remove_fillers
+from whistle import correction
+from whistle.correction import apply_vocabulary, remove_fillers
 
 REFERENCE = (Path(__file__).parent / "fixtures" / "synthetic-reference.txt").read_text(encoding="utf-8").strip()
 

@@ -23,7 +23,7 @@ THEMES = {
     "soft": ((392.0, 523.25), (523.25, 392.0), 0.09, 18.0),
 }
 CUES = {"start": 0, "stop": 1}
-_LOG = logging.getLogger("whistle_dictation")
+_LOG = logging.getLogger("whistle")
 
 
 def _encode(samples: np.ndarray, sample_rate: int = SAMPLE_RATE, channels: int = 1) -> bytes:

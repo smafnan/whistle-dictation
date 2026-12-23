@@ -20,7 +20,7 @@ components retain their own copyrights and license terms.
 | Whisper small (OpenAI), CTranslate2 conversion | Optional download; MIT; revision `536b0662742c02347bc0e980a01041f333bce120` | https://huggingface.co/Systran/faster-whisper-small |
 | Ollama or another OpenAI-compatible server | Optional AI clean-up; not bundled, installed and run separately by the user | https://ollama.com/ |
 | onnx-asr | Parakeet model execution with ONNX Runtime (MIT) | https://github.com/istupakov/onnx-asr |
-| Handy | Vocabulary near-miss matching and filler-word lists in `src/whistle_dictation/correction.py` are ported from Handy (MIT; notice below) | https://github.com/cjpais/Handy |
+| Handy | Vocabulary near-miss matching and filler-word lists in `src/whistle/correction.py` are ported from Handy (MIT; notice below) | https://github.com/cjpais/Handy |
 | OpenAI Whisper model license | MIT terms for the source model from which the Turbo checkpoint is derived | https://github.com/openai/whisper |
 | faster-whisper / CTranslate2 | Whisper model execution | https://github.com/SYSTRAN/faster-whisper ; https://github.com/OpenNMT/CTranslate2 |
 | PyAV / FFmpeg | Local WAV decoding | https://github.com/PyAV-Org/PyAV |
@@ -44,7 +44,7 @@ model revisions are recorded in `models/manifest.json` and the architecture docs
 
 ## Handy MIT notice
 
-The vocabulary correction and filler removal in `src/whistle_dictation/correction.py`
+The vocabulary correction and filler removal in `src/whistle/correction.py`
 are a Python port of `src-tauri/src/audio_toolkit/text.rs` from Handy, with one
 deliberate change described in that module.
 

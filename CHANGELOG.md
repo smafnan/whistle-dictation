@@ -14,8 +14,10 @@ models and the way dictation works are unchanged.
 - **The app is called Whistle.** The window, the tray, the Start menu entry, the
   messages and the documentation say Whistle. The program is `Whistle.exe`, the
   build folder `dist\Whistle`, the build recipe `Whistle.spec` and the release
-  archive `Whistle-v<version>-windows-x64.zip`. The Python package, the command
-  `whistle-dictation` and the repository keep their names.
+  archive `Whistle-v<version>-windows-x64.zip`. The Python package
+  (`python -m whistle`), the command and the repository are called `whistle`;
+  they were `whistle_dictation` and `whistle-dictation`. Links to the old
+  repository address are forwarded by GitHub.
 - **The window is the plate.** The sand now fills the window from edge to edge,
   and your key stands in the middle of it, in a clearing whose edge the sand draws.
   Along the lower edge the sand comes to rest on one line. Below it, on the plain
@@ -595,7 +597,7 @@ First release of local Windows hotkey dictation.
 - Windows ARM64 artifacts are available upstream but this release was tested on AMD64.
 - Meeting translation and speech fine-tuning are outside this release.
 
-[0.1.0]: https://github.com/smafnan/whistle-dictation/releases/tag/v0.1.0
-[0.2.0]: https://github.com/smafnan/whistle-dictation/releases/tag/v0.2.0
-[0.3.0]: https://github.com/smafnan/whistle-dictation/releases/tag/v0.3.0
-[0.4.0]: https://github.com/smafnan/whistle-dictation/releases/tag/v0.4.0
+[0.1.0]: https://github.com/smafnan/whistle/releases/tag/v0.1.0
+[0.2.0]: https://github.com/smafnan/whistle/releases/tag/v0.2.0
+[0.3.0]: https://github.com/smafnan/whistle/releases/tag/v0.3.0
+[0.4.0]: https://github.com/smafnan/whistle/releases/tag/v0.4.0

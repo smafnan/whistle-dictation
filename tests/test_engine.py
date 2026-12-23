@@ -13,9 +13,9 @@ import wave
 import numpy as np
 import pytest
 
-from whistle_dictation import engine, runtime
-from whistle_dictation.audio import CapturedAudio
-from whistle_dictation.config import Settings
+from whistle import engine, runtime
+from whistle.audio import CapturedAudio
+from whistle.config import Settings
 
 
 class FakeModel:
@@ -351,7 +351,7 @@ def test_worker_initialization_failure_returns_useful_error(tmp_path, monkeypatc
     def fail(_):
         raise RuntimeError("checksum mismatch")
 
-    from whistle_dictation import models
+    from whistle import models
 
     monkeypatch.setattr(models, "configure_environment", lambda _: None)
     monkeypatch.setattr(models, "verify_runtime", fail)
@@ -365,9 +365,9 @@ def test_worker_initialization_failure_returns_useful_error(tmp_path, monkeypatc
 
 def test_worker_recovers_from_request_error_and_keeps_request_ids(tmp_path, monkeypatch):
     model = FakeModel([RuntimeError("bad clip"), {"text": "second clip"}])
-    from whistle_dictation import vad
+    from whistle import vad
 
-    from whistle_dictation import models
+    from whistle import models
 
     monkeypatch.setattr(vad, "speech_only", lambda samples: samples)  # synthetic tone, not speech
     monkeypatch.setattr(models, "configure_environment", lambda _: None)

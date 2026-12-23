@@ -8,9 +8,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Lint checks failed.' }
     & $pythonPath -m pytest -q -p no:cacheprovider
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
-    & $pythonPath -m whistle_dictation --doctor
+    & $pythonPath -m whistle --doctor
     if ($LASTEXITCODE -ne 0) { throw 'Runtime checks failed.' }
-    & $pythonPath -m whistle_dictation --smoke-test
+    & $pythonPath -m whistle --smoke-test
     if ($LASTEXITCODE -ne 0) { throw 'App smoke test failed.' }
 } finally {
     Pop-Location

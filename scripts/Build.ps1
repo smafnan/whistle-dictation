@@ -79,7 +79,7 @@ try {
     }
     foreach ($folder in $bundled.Keys) {
         if (-not (Test-Path -LiteralPath (Join-Path $models "$folder\$($bundled[$folder][0])"))) {
-            throw "models\$folder is missing. Download it with: .\.venv\Scripts\python.exe -m whistle_dictation --download $($bundled[$folder][1])"
+            throw "models\$folder is missing. Download it with: .\.venv\Scripts\python.exe -m whistle --download $($bundled[$folder][1])"
         }
         Add-ModelFolder (Join-Path $models $folder) (Join-Path $destination $folder)
     }

@@ -13,11 +13,11 @@ import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from whistle_dictation import app as app_module  # noqa: E402
-from whistle_dictation.audio import CapturedAudio  # noqa: E402
-from whistle_dictation.config import Settings  # noqa: E402
-from whistle_dictation.session import State  # noqa: E402
-from whistle_dictation.win32 import FocusTarget, NativeError  # noqa: E402
+from whistle import app as app_module  # noqa: E402
+from whistle.audio import CapturedAudio  # noqa: E402
+from whistle.config import Settings  # noqa: E402
+from whistle.session import State  # noqa: E402
+from whistle.win32 import FocusTarget, NativeError  # noqa: E402
 
 
 class FakeHotkey:
@@ -732,7 +732,7 @@ def test_cues_follow_setting_and_start_cue_follows_microphone_open(harness):
 
 def test_silent_outcomes_are_logged(harness, caplog):
     controller = harness.build()
-    caplog.set_level("INFO", logger="whistle_dictation")
+    caplog.set_level("INFO", logger="whistle")
     request_id = begin_processing(controller)
     controller.handle_event(result(request_id, text=""))
     request_id = begin_processing(controller, preview=True)
@@ -743,7 +743,7 @@ def test_silent_outcomes_are_logged(harness, caplog):
 
 
 def test_settings_dialog_round_trips_new_options(harness, monkeypatch, tmp_path):
-    from whistle_dictation import ui
+    from whistle import ui
 
     monkeypatch.setattr(ui, "input_devices", lambda: [])
     dialog = ui.SettingsDialog(app_module.load_settings(harness.build().settings_path), root=tmp_path / "empty")
@@ -915,7 +915,7 @@ class FakeProcess:
 
 @pytest.fixture
 def models_panel(harness, monkeypatch, tmp_path):
-    from whistle_dictation import ui
+    from whistle import ui
 
     present = {"turbo", "parakeet"}
     monkeypatch.setattr(ui.models, "installed", lambda root, model_id: model_id in present)
@@ -1119,10 +1119,10 @@ def test_models_panel_removes_only_after_confirmation(models_panel, monkeypatch)
 
 
 def test_download_command_uses_this_apps_entry_point(monkeypatch, tmp_path):
-    from whistle_dictation import ui
+    from whistle import ui
 
     program, arguments = ui.download_command(tmp_path, "parakeet")
-    assert arguments == ["-m", "whistle_dictation", "--root", str(tmp_path), "--download", "parakeet"]
+    assert arguments == ["-m", "whistle", "--root", str(tmp_path), "--download", "parakeet"]
     monkeypatch.setattr(ui.sys, "frozen", True, raising=False)
     assert ui.download_command(tmp_path, "parakeet")[1] == ["--root", str(tmp_path), "--download", "parakeet"]
 
@@ -1266,7 +1266,7 @@ class ScriptedRunner:
 
 
 def test_voice_check_records_compares_and_reports_errors(harness, monkeypatch, tmp_path):
-    from whistle_dictation import ui
+    from whistle import ui
 
     monkeypatch.setattr(ui.models, "installed", lambda root, model_id: model_id in {"turbo", "parakeet"})
     runner = ScriptedRunner()
@@ -1299,7 +1299,7 @@ def test_voice_check_records_compares_and_reports_errors(harness, monkeypatch, t
 
 
 def test_voice_check_rejects_too_short_recordings_and_can_redo(harness, tmp_path):
-    from whistle_dictation import ui
+    from whistle import ui
 
     recorders = iter([ScriptedRecorder(seconds=0.2), ScriptedRecorder(), ScriptedRecorder()])
     dialog = ui.VoiceCheckDialog(tmp_path, Settings(), recorder_factory=lambda **_: next(recorders),
@@ -1405,7 +1405,7 @@ def test_cancel_during_ai_drops_the_result_without_reloading_the_model(harness, 
 
 
 def test_ai_off_never_contacts_the_network(harness, monkeypatch):
-    from whistle_dictation import postprocess as postprocess_module
+    from whistle import postprocess as postprocess_module
 
     monkeypatch.setattr(postprocess_module.urllib.request, "urlopen",
                         lambda *args, **kwargs: pytest.fail("network used with AI off"))
@@ -2027,7 +2027,7 @@ def test_cancel_and_retry_buttons_are_only_on_screen_when_they_apply(harness):
 
 
 def test_tray_icon_and_windows_follow_the_chosen_theme(harness):
-    from whistle_dictation.theme import DARK, LIGHT, stylesheet
+    from whistle.theme import DARK, LIGHT, stylesheet
 
     controller = harness.build()
     controller._apply_settings(replace(controller.settings, theme="light"))
@@ -2038,7 +2038,7 @@ def test_tray_icon_and_windows_follow_the_chosen_theme(harness):
 
 
 def open_settings(harness, monkeypatch, tmp_path, settings=None):
-    from whistle_dictation import ui
+    from whistle import ui
 
     monkeypatch.setattr(ui, "input_devices", lambda: [])
     return ui, ui.SettingsDialog(settings or Settings(), root=tmp_path / "empty")
@@ -2142,7 +2142,7 @@ def test_settings_capture_runs_off_the_ui_thread_and_reports_back(harness, monke
 
 @pytest.mark.parametrize("method", ["paste", "paste_ctrl_shift_v", "paste_shift_insert"])
 def test_paste_methods_use_their_own_keystroke_and_restore_the_clipboard(harness, monkeypatch, method):
-    from whistle_dictation.clipboard import PASTE_KEYS
+    from whistle.clipboard import PASTE_KEYS
 
     calls, restored = [], []
     monkeypatch.setattr(app_module, "paste_text",
@@ -2157,7 +2157,7 @@ def test_paste_methods_use_their_own_keystroke_and_restore_the_clipboard(harness
 
 
 def test_paste_keystrokes_are_what_they_say():
-    from whistle_dictation import clipboard as clip
+    from whistle import clipboard as clip
 
     names = {clip.VK_CONTROL: "Ctrl", clip.VK_SHIFT: "Shift", clip.VK_V: "V", clip.VK_INSERT: "Insert"}
     pressed = {method: [names[key] for key, flags in keys if not flags & clip.KEYEVENTF_KEYUP]
@@ -2351,7 +2351,7 @@ class CheckRecorder:
 
 
 def build_check(harness, **options):
-    from whistle_dictation import ui
+    from whistle import ui
 
     recorders = []
 
