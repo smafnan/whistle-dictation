@@ -97,6 +97,23 @@ Live text while you speak, meeting captions and model fine-tuning remain future 
 
 ## Install
 
+### Windows Setup program
+
+1. Download the latest `Whistle-v*-windows-x64-setup.exe` from
+   [GitHub Releases](https://github.com/smafnan/whistle/releases/latest).
+2. Run it. It installs for your user account only and needs no administrator
+   rights. If Windows shows "Windows protected your PC", choose **More info**,
+   then **Run anyway**: the Setup program is unsigned.
+3. Leave **Start Whistle now** ticked and wait for **Ready**. Whistle stays in the
+   tray next to the clock; Windows may keep its icon behind the **^** arrow.
+
+Setup adds a Start menu entry and, with its two boxes left ticked, a desktop icon
+and a start with Windows. It installs the same files as the portable release
+below. A later version installs over it and keeps your settings and downloaded
+models. Remove Whistle under **Installed apps** in Windows; the uninstaller asks
+before it deletes your settings and models. Quit Whistle from its tray menu
+before you run Setup or the uninstaller.
+
 ### Portable Windows release
 
 1. Download the latest `Whistle-v*-windows-x64.zip` from
@@ -109,9 +126,10 @@ Until version 0.6.0 the app was called Whistle Dictation. If that version is sti
 running, quit it from its tray menu before you start Whistle; see
 [Coming from Whistle Dictation](docs/USER_GUIDE.md#coming-from-whistle-dictation).
 
-No separate Python installation or GPU is required. The portable build is unsigned.
-The release includes `SHA256SUMS.txt`; use `Get-FileHash -Algorithm SHA256` to
-compare your downloaded archive with its recorded hash. See the
+No separate Python installation or GPU is required. Neither the Setup program nor
+the portable build is signed. The release includes `SHA256SUMS.txt` for the ZIP and
+a `.sha256` file for the Setup program; use `Get-FileHash -Algorithm SHA256` to
+compare your download with its recorded hash. See the
 [portable instructions](docs/PORTABLE.md) for the folder layout.
 
 ### Run from source

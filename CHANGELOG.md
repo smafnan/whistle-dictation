@@ -4,6 +4,64 @@ Changes to Whistle are recorded here; until 0.6.0 the app was called Whistle
 Dictation, and the entries of those versions keep that name. Versions follow semantic
 versioning; the 0.x series is an early release while desktop compatibility is evaluated.
 
+## [0.8.1] Setup program — 2026-12-24
+
+Version 0.8.1 can now be installed with a Setup program, beside the portable ZIP.
+The app itself is unchanged: Setup installs exactly the files of the 0.8.1 ZIP.
+
+### Added
+
+- **`Whistle-v0.8.1-windows-x64-setup.exe`**, added to the 0.8.1 release. It
+  installs for the current user, without administrator rights, into a folder the
+  app may write to (`%LOCALAPPDATA%\Programs\Whistle` unless another is chosen),
+  because Whistle keeps its settings and models beside its program file.
+- Setup adds a Start menu entry. A desktop icon and **Start with Windows** are two
+  boxes, ticked; they write the same entries the app's own Settings read, so the
+  ticks under **Settings → Advanced** agree with them. Start with Windows is
+  offered on a first installation only: a later one leaves it as it is.
+- Setup and the uninstaller ask to quit a running Whistle first and say where its
+  tray icon is; nothing is closed behind the user's back.
+- Installing over an installation keeps `data/` and every downloaded model, and
+  clears the old version's runtime files first.
+- The uninstaller removes what Setup installed, the shortcuts and a start with
+  Windows that points at this copy. It asks before it deletes settings, history
+  and downloaded models; a silent run keeps them unless `/PURGE` is given.
+- `scripts/BuildInstaller.ps1` builds the Setup program with Inno Setup 6 from the
+  release ZIP, after checking the ZIP against `SHA256SUMS.txt`, and writes a
+  `.sha256` file beside it. `installer/Whistle.iss` is the script;
+  `scripts/make_installer_art.py` draws Setup's two pictures from the app's mark.
+
+### Checked on the development laptop
+
+- The published Setup program refuses to install while Whistle runs (exit code 1,
+  nothing written).
+- A twin that differs only by not checking for a running Whistle, installed
+  silently into an empty folder: all 2,208 files equal to the unpacked ZIP; the
+  Start menu entry, the desktop icon and the Run value start that copy; the
+  packaged doctor and the offscreen start test pass there.
+- The twin installed over that copy: settings unchanged, a model folder added
+  afterwards kept, a left-over runtime file gone, a start with Windows that had
+  been switched off still off.
+- The twin's uninstaller, silently: shortcuts, Run value and uninstall entry gone,
+  `data/` and the added model kept; with `/PURGE` they are gone too, and a Run
+  value that starts another copy is left alone.
+- Setup's pages for the folder, the two boxes, the summary and the end, its
+  message about a running Whistle and the three messages of the uninstaller,
+  looked at with a stand-in payload built from the same script.
+
+### Not checked
+
+- The published file installed from start to finish: every installation used the
+  twin, because Whistle was in use on the PC.
+- A PC other than the development laptop, and Windows 10.
+- Windows SmartScreen and company policies: the Setup program is unsigned, so
+  Windows warns before it runs a downloaded copy and may block it.
+
+### Known limitation
+
+- Installing over an installation puts the desktop icon back when the user had
+  deleted it.
+
 ## [0.8.1] — 2026-12-23
 
 A new copy gets the most accurate model by itself. Cohere Transcribe 2 (2.35 GB)

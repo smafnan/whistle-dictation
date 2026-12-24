@@ -61,7 +61,8 @@ local pinned `models/` layout; use setup or the explicit download command.
 | `src/whistle/models.py` | Model catalog with pinned files, download and verification; what this computer's GPU can run, the first-start choice and its fallback |
 | `src/whistle/system.py` | Opt-in Windows integration: speaker mute, start with Windows and the Start menu shortcut; the app's taskbar identity |
 | `tests/` | Audio, settings, formatting, state, native adapter, controller, worker, motion and sand contracts |
-| `scripts/` | Verification, packaging, preview, icon, and license collection helpers |
+| `scripts/` | Verification, packaging, installer, preview, icon, and license collection helpers |
+| `installer/Whistle.iss` | Inno Setup script of the Windows Setup program, built by `scripts/BuildInstaller.ps1` |
 | `assets/whistle.ico` | Icon of the executable, written by `scripts/make_icon.py` |
 | `Whistle.spec` | PyInstaller one-folder windowed build |
 | `docs/` | User documentation, design, validation, and acceptance procedures |
@@ -280,6 +281,25 @@ the size of the ZIP and warns when it is 2 GiB or larger, because GitHub does no
 accept a release file of that size. The warning does not stop the script, so read
 the printed size. Generated archives belong in release assets rather
 than source commits. Review the actual archive contents before uploading it.
+
+Build the Setup program from that ZIP with:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\BuildInstaller.ps1
+```
+
+The script needs Inno Setup 6 (`ISCC.exe`; pass `-Compiler` when it is not in a
+usual place). It checks the ZIP against `releases/SHA256SUMS.txt`, unpacks it under
+`.cache/installer`, draws Setup's two pictures with `scripts/make_installer_art.py`
+and compiles `installer/Whistle.iss` into
+`releases/Whistle-v<version>-windows-x64-setup.exe`, with a `.sha256` file beside
+it. Setup installs for the current user only, because the app writes `data/` and
+`models/` beside its program file. The names it shares with the app (the Run value,
+the Start menu entry and the instance mutex) are defined at the top of the script
+and must stay equal to those in `src/whistle/system.py` and `src/whistle/win32.py`.
+`-NoRunningCheck` builds a twin that installs while Whistle runs, for trying the
+installer on a PC where the app is in use; it is never published. The checks a
+Setup program must pass are listed in [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
 
 Validate the packaged build's startup, local artifact load, and clean shutdown
 in addition to source tests. For a release, also run the target-application and
