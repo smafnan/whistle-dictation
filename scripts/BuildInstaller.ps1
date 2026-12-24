@@ -100,7 +100,7 @@ try {
     "$hash  $outputName.exe" | Set-Content -LiteralPath ($setupPath + '.sha256') -Encoding ascii
     $setupBytes = (Get-Item -LiteralPath $setupPath).Length
     Write-Host ("Built $setupPath ({0:N2} GB)" -f ($setupBytes / 1GB))
-    if ($setupBytes -ge 2GB) { Write-Warning 'The Setup program is 2 GiB or larger: GitHub does not accept a release file of that size.' }
+    if ($setupBytes -ge 2GB) { Write-Warning 'The Setup program is 2 GiB or larger: the release host does not accept a file of that size.' }
     Write-Host "SHA256 $hash"
 } finally {
     if ($workPath -and -not $KeepPayload -and (Test-Path -LiteralPath $workPath)) {

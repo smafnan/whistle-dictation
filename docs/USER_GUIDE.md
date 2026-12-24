@@ -1,6 +1,6 @@
 # User guide
 
-This guide covers Whistle `v0.8.1`. For installation, start with the
+This guide covers Whistle `v0.8.2`. For installation, start with the
 [repository README](../README.md). This release is an experimental Windows tray
 application; test your microphone and intended text fields before relying on it
 for daily use.
@@ -349,6 +349,14 @@ This is the only time the app goes online without a click. It does not happen:
 - after you chose a model yourself: a download that is running may finish, and the
   model is then a choice on the Models tab;
 - after it failed on three starts of the app, for example without a connection.
+
+The app asks the graphics driver once per start and waits at most 20 seconds. A
+driver that gives no answer in that time decides nothing about this download: the
+app starts on Parakeet v3, which needs no graphics processor, and asks again at
+the next start, on three starts in all. If you finish the first-run guide on such
+a start, Parakeet v3 stays the model in use until Cohere Transcribe 2 has arrived.
+On a PC whose graphics processor has room for Nano only, the app does not move to
+Nano by itself afterwards: choose it under **Settings → Models**.
 
 A failed download is one quiet sentence, not a dialog; the app tries again at its
 next start. The app cannot tell a metered connection from another one: stop the

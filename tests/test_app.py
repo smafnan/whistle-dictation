@@ -1310,6 +1310,60 @@ def test_nothing_is_fetched_for_a_computer_that_is_not_sure_to_run_the_model(har
     assert started_downloads() == []
 
 
+def silent_gpu():
+    """The graphics driver gave no answer on this start: too slow, or its process failed."""
+    return {"gguf": app_module.models._NoAnswer(), "openvino": []}
+
+
+def test_a_graphics_check_without_an_answer_rules_nothing_out(harness, tmp_path):
+    fetch_scene(harness, {"cohere_nano", "parakeet"}, silent_gpu())
+    for start in (1, 2):
+        controller = harness.build(automatic_download=True)
+        controller.tick()
+        controller.tick()
+        assert started_downloads() == [] and download_state(tmp_path) == "pending"
+        assert app_module.models.download_failures(tmp_path) == start
+        # Nothing runs on a GPU that did not answer: the CPU model is used meanwhile.
+        assert controller.settings.recognizer == "parakeet" and controller.session.state == State.READY
+        controller.shutdown()
+    # The driver answers on a later start: the download begins as on a first start.
+    harness.monkeypatch.setattr(app_module.models, "_GPUS", BIG_GPU)
+    again = harness.build(automatic_download=True)
+    again.tick()
+    assert started_downloads() == ["cohere"] and download_state(tmp_path) == "pending"
+
+
+def test_a_graphics_check_that_never_answers_is_given_up_after_three_starts(harness, tmp_path):
+    fetch_scene(harness, {"cohere_nano", "parakeet"}, silent_gpu())
+    for start in (1, 2, 3):
+        controller = harness.build(automatic_download=True)
+        controller.tick()
+        controller.tick()
+        assert app_module.models.download_failures(tmp_path) == start
+        assert download_state(tmp_path) == ("pending" if start < 3 else "failed")
+        controller.shutdown()
+    harness.monkeypatch.setattr(app_module.models, "_GPUS", BIG_GPU)
+    again = harness.build(automatic_download=True)  # given up: the Models tab still offers the model
+    again.tick()
+    again.tick()
+    assert started_downloads() == [] and download_state(tmp_path) == "failed"
+
+
+def test_a_model_that_is_already_here_waits_for_the_graphics_check_too(harness, tmp_path):
+    fetch_scene(harness, {"cohere", "cohere_nano", "parakeet"}, silent_gpu())
+    controller = harness.build(automatic_download=True)
+    controller.tick()
+    controller.tick()
+    assert download_state(tmp_path) == "pending" and controller._fetch_switch is None
+    assert controller.settings.recognizer != "cohere" and started_downloads() == []
+    controller.shutdown()
+    harness.monkeypatch.setattr(app_module.models, "_GPUS", BIG_GPU)
+    again = harness.build(automatic_download=True)
+    again.tick()
+    again.tick()
+    assert again.settings.recognizer == "cohere" and download_state(tmp_path) == "done"
+
+
 def test_nothing_is_fetched_after_a_gpu_model_failed_to_load_on_this_start(harness, tmp_path):
     first_start_with_gpu_models(harness)
     fetch_scene(harness, {"cohere_nano", "turbo"})

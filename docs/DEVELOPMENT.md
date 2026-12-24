@@ -222,7 +222,7 @@ The build script copies three models from the project's `models/` folder: Cactus
 with its runtime (17 MB), Cohere Transcribe 2 Nano (0.53 GB, GPU) and Parakeet TDT
 0.6B v3 (0.67 GB, CPU). It stops and names the download command when one of them
 is missing. CPU Whisper large-v3-turbo (1.62 GB) is no longer bundled, so that the
-release ZIP stays under GitHub's 2 GiB limit for a release file; every other model
+release ZIP stays under the 2 GiB limit for a release file; every other model
 is downloaded in the app under Settings → Models. The script also copies the
 portable README, detailed documentation, third-party notice, and collected
 dependency licenses. The spec uses a windowed one-folder build; keep the complete
@@ -277,8 +277,8 @@ the build (for example Cohere Transcribe 2 from Settings → Models) are left ou
 and listed. The required files include the bundled model files, the Cohere
 Transcribe licence and notice, the transcribe.cpp native library, its Vulkan
 backend, the `entry_points.txt` it is found by, and its licence. The script prints
-the size of the ZIP and warns when it is 2 GiB or larger, because GitHub does not
-accept a release file of that size. The warning does not stop the script, so read
+the size of the ZIP and warns when it is 2 GiB or larger, because the release host does not
+accept a file of that size. The warning does not stop the script, so read
 the printed size. Generated archives belong in release assets rather
 than source commits. Review the actual archive contents before uploading it.
 

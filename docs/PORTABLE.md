@@ -108,5 +108,5 @@ performed.
 
 Application source is MIT licensed; see **LICENSE** in the bundle. Dependencies
 and model weights retain their own terms; see **THIRD_PARTY.md** and **licenses/**.
-Source and release updates are available at
-[smafnan/whistle](https://github.com/smafnan/whistle).
+Source and release updates are available from the repository this copy was
+downloaded from.

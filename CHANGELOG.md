@@ -4,6 +4,92 @@ Changes to Whistle are recorded here; until 0.6.0 the app was called Whistle
 Dictation, and the entries of those versions keep that name. Versions follow semantic
 versioning; the 0.x series is an early release while desktop compatibility is evaluated.
 
+## [0.8.2] — 2026-12-24
+
+A graphics driver that is slow once no longer costs a new copy its best model, and
+an update with Setup leaves the desktop alone. The project's own files no longer
+name an account or a hosting site, so the same files can be published anywhere.
+
+### Fixed
+
+- **A slow graphics check no longer rules a PC out.** On its first start a new
+  copy asks the graphics driver whether the PC can run Cohere Transcribe 2, and
+  waits at most 20 seconds. In 0.8.1 a driver that gave no answer in that time
+  counted as "no graphics processor": the copy was marked as unsuitable and never
+  asked again. Now no answer decides nothing about the download. The app starts
+  on Parakeet v3, which needs no graphics processor, and asks again at the next
+  start, on three starts in all, as for a download that failed. A model that is
+  already in the folder waits for the answer in the same way.
+- **Setup no longer puts a deleted desktop icon back.** The desktop icon is
+  offered on a first installation only, like the start with Windows; an update
+  leaves both as they are.
+
+### Changed
+
+- The licence names "Whistle contributors" as the copyright holder.
+- The documents no longer link to one hosting site. The README, the security
+  policy, the contributing guide and the troubleshooting guide say "the Releases
+  page of this repository" and "the issue tracker of this repository".
+  `pyproject.toml` has no project links, and this changelog no longer ends with
+  links to the versions. Credits for other people's work keep their links.
+- The configuration for test runs on every push and the templates for issues and
+  proposed changes are no longer part of the project. Nothing runs the tests
+  after a push: the full suite and the linter are run on the source before a
+  release, as `docs/RELEASE_PROCESS.md` says.
+
+### Not changed
+
+- A copy that 0.8.1 has already marked as unsuitable stays so. Afterwards the app
+  cannot tell a slow driver from a missing one, and it starts no 2.35 GB download
+  in a copy whose owner may have chosen a model since. Use **Download** under
+  **Settings → Models** there.
+- The model a start without an answer begins on. When the first-run guide is
+  finished on such a start, Parakeet v3 is saved as the model in use and stays it
+  until Cohere Transcribe 2 has arrived. On a PC whose graphics processor has
+  room for Nano only, the app does not move to Nano by itself afterwards: choose
+  it under **Settings → Models**.
+- Dictation, the models, the four designs and the settings file are as in 0.8.1.
+
+### Checked on the development laptop
+
+- **763 automated tests and 19 subtests pass** from source, and Ruff is clean. The
+  new tests cover a graphics check without an answer on two starts and with one
+  on the third (the download starts), three starts without one (given up), and a
+  model that is already in the folder.
+- The release ZIP, unpacked into an empty folder: the doctor passed and wrote
+  nothing, the offscreen start test passed in each of the four designs and
+  downloaded nothing, and a synthetic clip was transcribed.
+- The published Setup program of 0.8.1 installed into an empty folder, its
+  desktop icon deleted and its start with Windows switched off, then the
+  published Setup program of 0.8.2 over it: the icon stayed away, the start with
+  Windows stayed off, the settings were unchanged, a model folder added
+  afterwards was kept and a left-over runtime file was gone. With the icon put
+  back, the uninstaller removed it together with the Start menu entry.
+- The published Setup program of 0.8.2 installed into an empty folder: all 2,208
+  files equal to the unpacked ZIP; the Start menu entry, the desktop icon and the
+  Run value start that copy; the doctor and the offscreen start test pass there;
+  the uninstaller with `/PURGE` leaves nothing. It is the first time the
+  published file itself, not a twin of it, was installed from start to finish.
+  All of these installations ran silently.
+- The published Setup program refuses to install while Whistle runs (exit code 1,
+  nothing written).
+- Setup over an installation, looked at with a stand-in payload built from the
+  same script: the page "Ready to Install" and the last page, and no page with
+  the two boxes.
+- The unpacked release, searched also inside the program file: an account name
+  or a link to a hosting site occurs only in the credits for other people's work
+  and inside other people's components.
+
+### Not checked
+
+- A graphics driver that is really slow: the new path was tested with stand-ins
+  for the driver's answer.
+- Setup's pages on a first installation: they are as in 0.8.1 and were not looked
+  at again.
+- A model download with this build; the downloader is as in 0.8.1.
+- A PC other than the development laptop, Windows 10, and Windows SmartScreen:
+  both downloads are unsigned, so Windows warns before it runs them.
+
 ## [0.8.1] Setup program — 2026-12-24
 
 Version 0.8.1 can now be installed with a Setup program, beside the portable ZIP.
@@ -272,7 +358,7 @@ models and the way dictation works are unchanged.
   archive `Whistle-v<version>-windows-x64.zip`. The Python package
   (`python -m whistle`), the command and the repository are called `whistle`;
   they were `whistle_dictation` and `whistle-dictation`. Links to the old
-  repository address are forwarded by GitHub.
+  repository address are forwarded.
 - **The window is the plate.** The sand now fills the window from edge to edge,
   and your key stands in the middle of it, in a clearing whose edge the sand draws.
   Along the lower edge the sand comes to rest on one line. Below it, on the plain
@@ -361,7 +447,7 @@ more accurate one, and every screen has had a polish pass.
   starts on Nano on a computer with a suitable GPU and on Parakeet otherwise, where
   0.5.0 would have started on the CPU model. On the development laptop (Intel Arc
   140V) the text of an 8-second dictation comes after about 0.2 s with Nano and
-  about 5 s with that CPU model. The ZIP stays under GitHub's 2 GiB limit for a
+  about 5 s with that CPU model. The ZIP stays under the 2 GiB limit for a
   release file; every other model is one click away in **Settings → Models**.
 - **Rebuilding keeps what a build has collected.** `scripts\Build.ps1` moves the
   `data` folder and downloaded models of an existing build aside and puts them back,
@@ -832,7 +918,7 @@ First release of local Windows hotkey dictation.
   retry, and cleanup after worker failures.
 - Artifact integrity checks, offline operation after setup, and disabled telemetry.
 - Portable Windows AMD64 executable, source setup scripts, test/build tools,
-  professional documentation, and GitHub Actions CI.
+  professional documentation, and automated tests on every push.
 
 ### Validation
 
@@ -851,8 +937,3 @@ First release of local Windows hotkey dictation.
 - Output is one line; spoken words are not interpreted as keyboard commands.
 - Windows ARM64 artifacts are available upstream but this release was tested on AMD64.
 - Meeting translation and speech fine-tuning are outside this release.
-
-[0.1.0]: https://github.com/smafnan/whistle/releases/tag/v0.1.0
-[0.2.0]: https://github.com/smafnan/whistle/releases/tag/v0.2.0
-[0.3.0]: https://github.com/smafnan/whistle/releases/tag/v0.3.0
-[0.4.0]: https://github.com/smafnan/whistle/releases/tag/v0.4.0

@@ -18,9 +18,9 @@ $env:PYTHONPATH = "$PWD\src"
 Changes involving microphone capture, focus, text delivery, process lifetime, or
 settings need tests for their failure boundaries. Keep native integration tests
 separate from unit tests; use explicit synthetic fixtures and avoid real recording
-or typing during unattended CI.
+or typing in the automated suite.
 
-## Pull requests
+## Proposed changes
 
 Describe the concrete behavior change, relevant validation, and any desktop
 compatibility limits. Keep changes focused, update affected documentation, and
@@ -32,7 +32,7 @@ packages are assembled separately from source control.
 
 ## Reporting issues
 
-Use the issue templates for reproducible bugs and feature requests. Include the
+Open an issue for a reproducible bug or a feature request. Include the
 application version, Windows build, microphone/application involved, and exact
 steps. Share only information necessary to reproduce the issue. Synthetic examples
 are preferred over personal recordings. For vulnerabilities, follow

@@ -7,7 +7,7 @@ weights" mean Cactus Whistle, the 17 MB speech model the app took its name from.
 ## The model a new copy fetches by itself (0.8.1) — 23 December 2026
 
 **Why.** The most accurate model, Cohere Transcribe 2 (2.35 GB), does not fit the
-release ZIP beside the other files (GitHub's 2 GiB limit). A new copy therefore
+release ZIP beside the other files (the 2 GiB limit for a release file). A new copy therefore
 starts on a bundled model and fetches `models.AUTOMATIC` (`cohere`) in the
 background. It is the only network request the app makes without a click.
 
@@ -17,6 +17,7 @@ engine is ready and `models.gpus_known()`):
 | Condition | Result |
 | --- | --- |
 | The copy had a settings file at its first start, or the controller was built without `automatic_download` (`--smoke-test`, the unit tests) | No state file is ever written: nothing happens |
+| The graphics check for the model's engine gave no answer in this run (`not models.gpus_answered("gguf")`: too slow, or its process failed), and no GGUF model failed to load (since 0.8.2) | Counts as a failed start: the state stays `pending` and the question is asked again at the next start. 0.8.1 wrote `unsuitable` here, which ruled out a PC whose driver was only slow once |
 | No GGUF model failed to load in this run, and `models.surely_usable` (a GPU whose driver *reports* at least size × 1.2 of memory; unknown memory is not enough here, as it is for a download the user asks for) | Download |
 | Otherwise | State `unsuitable`; never asked again |
 | The disk has less free space than the missing bytes plus 1 GB | Counts as a failed start |
@@ -218,7 +219,7 @@ window is the active one.
 **Portable build.** `Build.ps1` bundles three models: Cactus Whistle (17 MB), Cohere
 Transcribe 2 Nano (0.53 GB, GPU) and Parakeet TDT 0.6B v3 (0.67 GB, CPU). CPU
 Whisper large-v3-turbo (1.62 GB) is no longer bundled, so that the ZIP stays under
-GitHub's 2 GiB limit for a release file; every other model is downloaded in the
+the 2 GiB limit for a release file; every other model is downloaded in the
 app under Settings → Models. With the first-start order described below, a fresh
 portable copy starts on Nano when the PC has a GPU with a Vulkan driver that fits
 it, and on Parakeet v3 otherwise. PyInstaller empties its output folder, so
@@ -401,7 +402,10 @@ whichever comes first, and stops a child still running when its time is up. All
 probes of one app run share `PROBE_SECONDS` (20 seconds) of waiting
 (`_probe_waited`), so a hanging driver cannot hold up the start once per engine;
 an engine asked after the time is used up, or whose probe does not answer within
-what is left, counts as having no GPU for the run. For
+what is left, counts as having no GPU for the run. `gpus()` keeps an empty
+`_NoAnswer` list for such an engine, and `gpus_answered(engine)` tells it apart
+from the answer that there is no GPU: nothing runs on a GPU that did not answer,
+but nothing is decided for good from it either. For
 GGUF models it also checks the memory, with the same rule as `gpu_device`. The
 settings dialog asks the same cached question. Since 0.6.0 both questions are
 asked in a background thread when the app starts and the Models tab does not wait

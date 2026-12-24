@@ -15,11 +15,11 @@ Whisper large-v3-turbo runs on an Intel GPU or on the CPU, and Parakeet (several
 times faster on a CPU), Whisper small (which can translate) and the compact Cactus
 Whistle model are available in Settings.
 
-**Version 0.8.1 · Experimental · Windows AMD64**
+**Version 0.8.2 · Experimental · Windows AMD64**
 
-[Download Windows release](https://github.com/smafnan/whistle/releases/latest)
+Download the Windows release from the **Releases** page of this repository
 · [User guide](docs/USER_GUIDE.md)
-· [Report an issue](https://github.com/smafnan/whistle/issues)
+· [Report a problem](docs/TROUBLESHOOTING.md#report-a-problem)
 
 ![Whistle in the Sand design: gold sand on a night plate](docs/app-preview.png)
 
@@ -64,7 +64,7 @@ Four designs come with the app. A new copy starts in **Sand**, shown above, and
 All recognizers run speech locally. The portable release bundles three models:
 Cactus Whistle (17 MB), Cohere Transcribe 2 Nano (about 0.53 GB, for a GPU) and Parakeet
 TDT 0.6B v3 (about 0.67 GB, for the CPU). Whisper Turbo for the CPU (about 1.62 GB)
-is no longer bundled, so that the ZIP stays under GitHub's 2 GiB limit for a
+is no longer bundled, so that the ZIP stays under the 2 GiB limit for a
 release file. Setup, for a source installation, downloads Whisper Turbo, Parakeet
 and the GPU models your computer can run: Cohere Transcribe 2 Nano with a GPU that
 has a Vulkan driver, and the Intel-GPU Whisper model (about 0.83 GB) with an Intel
@@ -99,8 +99,8 @@ Live text while you speak, meeting captions and model fine-tuning remain future 
 
 ### Windows Setup program
 
-1. Download the latest `Whistle-v*-windows-x64-setup.exe` from
-   [GitHub Releases](https://github.com/smafnan/whistle/releases/latest).
+1. Download the latest `Whistle-v*-windows-x64-setup.exe` from the **Releases**
+   page of this repository.
 2. Run it. It installs for your user account only and needs no administrator
    rights. If Windows shows "Windows protected your PC", choose **More info**,
    then **Run anyway**: the Setup program is unsigned.
@@ -110,14 +110,15 @@ Live text while you speak, meeting captions and model fine-tuning remain future 
 Setup adds a Start menu entry and, with its two boxes left ticked, a desktop icon
 and a start with Windows. It installs the same files as the portable release
 below. A later version installs over it and keeps your settings and downloaded
-models. Remove Whistle under **Installed apps** in Windows; the uninstaller asks
+models; it asks about neither box again, so a desktop icon you deleted stays
+away. Remove Whistle under **Installed apps** in Windows; the uninstaller asks
 before it deletes your settings and models. Quit Whistle from its tray menu
 before you run Setup or the uninstaller.
 
 ### Portable Windows release
 
-1. Download the latest `Whistle-v*-windows-x64.zip` from
-   [GitHub Releases](https://github.com/smafnan/whistle/releases/latest).
+1. Download the latest `Whistle-v*-windows-x64.zip` from the **Releases** page of
+   this repository.
 2. Extract the entire archive to a folder you can write to. Keep the executable,
    `_internal/`, `models/`, and supporting files together.
 3. Open **Whistle.exe** and wait for **Ready**.
@@ -141,7 +142,7 @@ but ARM64 execution has not been validated by this project.
 Clone the repository into a writable directory, open PowerShell there, and run:
 
 ```powershell
-git clone https://github.com/smafnan/whistle.git
+git clone <address of this repository> whistle
 Set-Location whistle
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Setup.ps1 -SkipDev
 .\Run.cmd
@@ -236,8 +237,8 @@ before copying after partial delivery.
 
 The initial build passed **156 automated tests and 19 subtests**, native model
 diagnostics, synthetic speech recognition, and source/portable startup checks.
-Version 0.8.1 passes **759 automated tests and 19 subtests** from source, and a
-packaged copy built from it passed the doctor and the offscreen start test in
+Version 0.8.2 passes **763 automated tests and 19 subtests** from source. A
+packaged copy of version 0.8.1 passed the doctor and the offscreen start test in
 each of the four designs, downloaded Cohere Transcribe 2 with its own downloader
 and loaded it. The release ZIP of version 0.6.0 was unpacked into an
 empty folder and checked there: the doctor, the offscreen start test, a model

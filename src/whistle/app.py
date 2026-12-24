@@ -1398,6 +1398,14 @@ class TrayApplication(QObject):
         model_id = models.AUTOMATIC
         ranked, current = models.PREFERENCE, self.settings.recognizer
         better = current in ranked and ranked.index(model_id) < ranked.index(current)
+        gguf_failed = any(models.get(failed).engine == "gguf" for failed in self._failed_models)
+        if better and not gguf_failed and not models.gpus_answered(models.get(model_id).engine):
+            # The graphics driver was too slow or failed on this start. That says nothing about
+            # this computer, so nothing is ruled out: the question is asked again at the next
+            # start, on as many starts as a failed download is tried again.
+            LOGGER.info("Model download not started (the graphics check gave no answer on this start)")
+            self._automatic_failed()
+            return
         if models.installed(self.root, model_id):
             # Already here: a build that came with it, or a download that ended as the app closed.
             if better and model_id not in self._failed_models and models.usable(model_id):
@@ -1405,7 +1413,6 @@ class TrayApplication(QObject):
             else:
                 self._set_auto_state("done")
             return
-        gguf_failed = any(models.get(failed).engine == "gguf" for failed in self._failed_models)
         if not better or gguf_failed or not models.surely_usable(model_id):
             self._set_auto_state("unsuitable")
             LOGGER.info("Model download not started (%s does not suit this computer)", model_id)
@@ -1414,8 +1421,9 @@ class TrayApplication(QObject):
             self._automatic_failed()  # the disk is too full
 
     def _automatic_failed(self) -> None:
-        """One more start on which the app's own download did not work. It is tried again at the
-        next start, and given up after a few: the Models tab keeps offering the model."""
+        """One more start on which the app's own download did not work, or could not be decided
+        because the graphics check gave no answer. It is tried again at the next start, and given
+        up after a few: the Models tab keeps offering the model."""
         failures = models.download_failures(self.root) + 1
         self._set_auto_state("failed" if failures >= models.AUTOMATIC_TRIES else "pending", failures)
 

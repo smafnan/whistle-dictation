@@ -303,6 +303,12 @@ _probe_waited = 0.0
 _probe_lock = threading.Lock()  # the tray app asks from its window and from a warm-up thread
 
 
+class _NoAnswer(list):
+    """What gpus() keeps for an engine whose graphics driver gave no answer in this run. It is an
+    empty list, so nothing is run on that GPU, but it is not the answer "there is none": see
+    gpus_answered()."""
+
+
 def _report_gpus(engine: str, sender) -> None:
     """Child process: send the name and memory (0 when unknown) of each GPU the engine can use."""
     found: list[tuple[str, int]] = []
@@ -321,9 +327,10 @@ def _report_gpus(engine: str, sender) -> None:
         sender.close()
 
 
-def _probe_gpus(engine: str, seconds: float | None = None) -> list[tuple[str, int]]:
+def _probe_gpus(engine: str, seconds: float | None = None) -> list[tuple[str, int]] | None:
     """Ask a short-lived process, so the graphics driver (a few hundred MB) never loads into the
-    tray app and a driver fault cannot take it down. Waits at most `seconds` (PROBE_SECONDS)."""
+    tray app and a driver fault cannot take it down. Waits at most `seconds` (PROBE_SECONDS).
+    None when the process gave no answer in that time: it was too slow, or it failed."""
     seconds = PROBE_SECONDS if seconds is None else seconds
     context = multiprocessing.get_context("spawn")
     receiver, sender = context.Pipe(duplex=False)
@@ -339,7 +346,7 @@ def _probe_gpus(engine: str, seconds: float | None = None) -> list[tuple[str, in
         if receiver.poll(0):
             found, answered = receiver.recv(), True
     except (EOFError, OSError):
-        found = []
+        answered = False
     finally:
         receiver.close()
         if process.pid is not None:
@@ -347,19 +354,29 @@ def _probe_gpus(engine: str, seconds: float | None = None) -> list[tuple[str, in
             if process.is_alive():
                 process.kill()
                 process.join(1)
-    return [(str(name), int(memory)) for name, memory in found]
+    return [(str(name), int(memory)) for name, memory in found] if answered else None
 
 
 def gpus(engine: str) -> list[tuple[str, int]]:
-    """GPUs an engine ("gguf" or "openvino") can use here, best first; asked once per app run."""
+    """GPUs an engine ("gguf" or "openvino") can use here, best first; asked once per app run.
+    Empty also when the driver gave no answer in this run, or was not asked because the time for
+    asking was used up: gpus_answered() tells the two apart."""
     global _probe_waited
     with _probe_lock:
         if engine not in _GPUS:
             left = PROBE_SECONDS - _probe_waited
             started = time.monotonic()
-            _GPUS[engine] = _probe_gpus(engine, left) if left > 0 else []
+            answer = _probe_gpus(engine, left) if left > 0 else None
+            _GPUS[engine] = _NoAnswer() if answer is None else answer
             _probe_waited += time.monotonic() - started
         return _GPUS[engine]
+
+
+def gpus_answered(engine: str) -> bool:
+    """True when the engine's graphics driver answered in this run, with GPUs or with none. False
+    while it is not asked yet, and when it was too slow or failed: the empty list gpus() gives
+    then says nothing about this computer. Never asks."""
+    return engine in _GPUS and not isinstance(_GPUS[engine], _NoAnswer)
 
 
 def warm_gpus() -> None:

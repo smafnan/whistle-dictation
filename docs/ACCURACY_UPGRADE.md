@@ -45,7 +45,7 @@ Collect a few examples with what was spoken and what appeared. Distinguish:
 
 Do not read unrelated meeting recordings as an evaluation dataset or silently
 save dictations. Use recordings and corrected text that the user specifically
-chooses for this purpose. Keep them in ignored local storage, not GitHub.
+chooses for this purpose. Keep them in ignored local storage, not in the repository.
 
 ## Installed recognition backend
 

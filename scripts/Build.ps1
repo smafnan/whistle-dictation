@@ -72,7 +72,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $models $name) -Destination $destination -Force
     }
     # Shipped in every build: the fast GPU model and the fast CPU model. Together with the app
-    # they stay under the 2 GiB limit of a GitHub release file; the larger models are downloads.
+    # they stay under the 2 GiB limit of a release file; the larger models are downloads.
     $bundled = [ordered]@{
         'cohere-transcribe-2.0-nano' = @('cohere-transcribe-2.0-nano-Q8_0.gguf', 'cohere_nano')
         'parakeet-tdt-0.6b-v3'       = @('encoder-model.int8.onnx', 'parakeet')

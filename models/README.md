@@ -36,7 +36,7 @@ native binaries are excluded from Git history.
 
 The portable build bundles three models from this folder: the Cactus Whistle files,
 `cohere-transcribe-2.0-nano/` and `parakeet-tdt-0.6b-v3/`. It no longer bundles
-`whisper-large-v3-turbo/`, so that the release ZIP stays under GitHub's 2 GiB
+`whisper-large-v3-turbo/`, so that the release ZIP stays under the 2 GiB
 limit for a release file. Every other model is downloaded in the app under
 Settings → Models. `scripts\Build.ps1 -LocalModels` also puts every other model
 folder found here into the build, for use on the development PC; release ZIPs

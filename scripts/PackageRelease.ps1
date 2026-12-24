@@ -77,7 +77,7 @@ try {
         Set-Content -LiteralPath (Join-Path $releasePath 'SHA256SUMS.txt') -Encoding ascii
     $archiveBytes = (Get-Item -LiteralPath $archivePath).Length
     Write-Host ("Packaged $archivePath ({0:N2} GB)" -f ($archiveBytes / 1GB))
-    if ($archiveBytes -ge 2GB) { Write-Warning 'The ZIP is 2 GiB or larger: GitHub does not accept a release file of that size.' }
+    if ($archiveBytes -ge 2GB) { Write-Warning 'The ZIP is 2 GiB or larger: the release host does not accept a file of that size.' }
     Write-Host "SHA256 $hash"
 } finally {
     Pop-Location

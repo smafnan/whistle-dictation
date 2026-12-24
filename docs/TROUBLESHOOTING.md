@@ -206,7 +206,7 @@ the tray app's long-recording segmentation is not applied by this command.
 | "Cohere Transcribe 2 could not be downloaded" | No connection, or Hugging Face could not be reached. Dictation goes on with the model in use. The app tries again at its next start, three starts in all; after that, or at once, use **Download** or **Continue download** under Settings → Models, where the reason is shown. |
 | "Cohere Transcribe 2 was not downloaded: it needs … of free disk space" | Free that much space on the disk the app is on, plus 1 GB, and start the app again, or use **Download** under Settings → Models. |
 | The model changed by itself after a few minutes | On a new copy the app moves from the bundled model to Cohere Transcribe 2 when its download is finished. To keep another model, choose it under Settings → Models; the app does not replace a model you chose. |
-| A GPU model says "Needs a graphics processor this PC does not have" | The Cohere models need a graphics processor with a Vulkan driver and room for the model (its size plus 20 %); the Intel-GPU Whisper model needs an Intel GPU. The app asks the graphics driver once per start and waits at most 20 seconds in total. Without an answer in that time the GPU models count as not available until the app is started again, so quit and restart the app to ask again. If the model is available then, download it if needed and choose it with **Use this model** and **Save**. Otherwise use a CPU model such as Parakeet TDT 0.6B v3 or Whisper large-v3-turbo. |
+| A GPU model says "Needs a graphics processor this PC does not have" | The Cohere models need a graphics processor with a Vulkan driver and room for the model (its size plus 20 %); the Intel-GPU Whisper model needs an Intel GPU. The app asks the graphics driver once per start and waits at most 20 seconds in total. Without an answer in that time the GPU models count as not available until the app is started again, so quit and restart the app to ask again. A new copy's own download of Cohere Transcribe 2 is then decided at the next start, not ruled out. If the model is available then, download it if needed and choose it with **Use this model** and **Save**. Otherwise use a CPU model such as Parakeet TDT 0.6B v3 or Whisper large-v3-turbo. |
 | "checksum mismatch" | The file is damaged or changed. After a download the app removes such a file itself, so **Download** fetches it again; for a model that was already installed, Remove it and download it again. |
 | Re-transcribe is greyed out | The entry has no recording (saved from an earlier session) or another job is running. |
 | `--toggle` does nothing | Start the app first, or run `--toggle` once to start it; commands only reach your own user's copy. |
@@ -214,7 +214,7 @@ the tray app's long-recording segmentation is not applied by this command.
 
 ## Report a problem
 
-Open an [issue](https://github.com/smafnan/whistle/issues) with the app
+Open an issue in the issue tracker of this repository with the app
 version, Windows version and architecture, installation method, steps to reproduce,
 expected result, actual status message, and destination application/version if
 insertion is involved. Mention whether **Test microphone**, Notepad insertion,

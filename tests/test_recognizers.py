@@ -602,7 +602,7 @@ def test_gpu_probes_of_one_run_share_one_time_limit(monkeypatch):
     def probe(engine, seconds):
         asked.append((engine, seconds))
         clock.now += {"gguf": 0.3, "openvino": seconds}[engine]  # the second driver hangs
-        return []
+        return [] if engine == "gguf" else None
 
     monkeypatch.setattr(models, "_probe_gpus", probe)
     monkeypatch.setattr(models.time, "monotonic", lambda: clock.now)
@@ -610,6 +610,22 @@ def test_gpu_probes_of_one_run_share_one_time_limit(monkeypatch):
     assert asked[0] == ("gguf", 20) and asked[1] == ("openvino", pytest.approx(19.7))
     asked.clear()
     assert models.gpus("other") == [] and asked == []  # no time left: not asked at all
+    # Only the first driver said that there is no GPU. The other two said nothing.
+    assert models.gpus_answered("gguf")
+    assert not models.gpus_answered("openvino") and not models.gpus_answered("other")
+    assert models.gpus_known()  # no window waits for them any longer
+
+
+def test_a_gpu_question_without_an_answer_is_not_the_answer_no(monkeypatch):
+    assert not models.gpus_answered("gguf")  # not asked yet
+    monkeypatch.setattr(models, "_probe_gpus", lambda engine, seconds: None)
+    assert models.gpus("gguf") == [] and not models.gpus_answered("gguf")
+    assert not models.usable("cohere") and not models.surely_usable("cohere")  # nothing runs on it meanwhile
+    assert models.known_usable("cohere") is False and models.usable("parakeet")
+    gpus_here(monkeypatch)
+    assert models.gpus_answered("gguf") and models.gpus_answered("openvino")  # an answer: there is none
+    gpus_here(monkeypatch, gguf=[ARC])
+    assert models.gpus_answered("gguf") and models.usable("cohere")
 
 
 def test_gpu_probe_child_reports_devices_and_always_answers(monkeypatch):
@@ -644,7 +660,7 @@ def test_gpu_probe_stops_a_child_that_hangs(monkeypatch):
     monkeypatch.setattr(models, "_report_gpus", gpu_probe_children.hang)
     monkeypatch.setattr(models, "PROBE_SECONDS", 1)
     started = time.monotonic()
-    assert models._probe_gpus("gguf") == []
+    assert models._probe_gpus("gguf") is None
     assert time.monotonic() - started < 4 and not probe_children()
 
 
@@ -653,7 +669,7 @@ def test_gpu_probe_waits_only_as_long_as_it_is_given(monkeypatch):
 
     monkeypatch.setattr(models, "_report_gpus", gpu_probe_children.hang)
     started = time.monotonic()
-    assert models._probe_gpus("gguf", 0.5) == []  # PROBE_SECONDS stays 20
+    assert models._probe_gpus("gguf", 0.5) is None  # PROBE_SECONDS stays 20
     assert time.monotonic() - started < 4 and not probe_children()
 
 
@@ -663,7 +679,7 @@ def test_gpu_probe_does_not_wait_for_a_child_that_died_at_start(monkeypatch):
     monkeypatch.setattr(models, "_report_gpus", gpu_probe_children.answer)
     monkeypatch.setenv("WHISTLE_TEST_PROBE_DIES_AT_START", str(__import__("os").getpid()))
     started = time.monotonic()
-    assert models._probe_gpus("gguf") == []
+    assert models._probe_gpus("gguf") is None
     assert time.monotonic() - started < models.PROBE_SECONDS / 2 and not probe_children()
 
 

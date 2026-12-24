@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "whistle"
-version = "0.8.1"
+version = "0.8.2"
 description = "Local Windows dictation with one key: offline Whisper, Parakeet or Cactus Whistle models"
 readme = "README.md"
 license = "MIT"
@@ -24,12 +24,6 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "ruff>=0.9,<1", "pyinstaller>=6.11,<7"]
-
-[project.urls]
-Homepage = "https://github.com/smafnan/whistle"
-Documentation = "https://github.com/smafnan/whistle/tree/main/docs"
-Issues = "https://github.com/smafnan/whistle/issues"
-Releases = "https://github.com/smafnan/whistle/releases"
 
 [project.scripts]
 whistle = "whistle.__main__:main"

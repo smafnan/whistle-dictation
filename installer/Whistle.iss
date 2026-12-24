@@ -82,10 +82,11 @@ FinishedLabel=[name] is installed. It stays in the tray next to the clock; Windo
 FinishedLabelNoIcons=[name] is installed. It stays in the tray next to the clock; Windows may keep its icon behind the ^ arrow.%n%nTo dictate, click into any text field, hold Right Ctrl and speak.
 
 [Tasks]
-Name: "desktopicon"; Description: "Put a Whistle icon on the desktop"
-; Offered on a first installation only. Afterwards the tick under Settings > Advanced decides,
-; so an update never switches this back on for someone who switched it off.
-Name: "autostart"; Description: "Start Whistle when Windows starts, in the tray (the dictation key only works while Whistle runs)"; Check: OfferStartWithWindows
+; Both are offered on a first installation only, so an update changes neither: a desktop icon
+; that was deleted stays away, and the start with Windows stays as the tick under
+; Settings > Advanced left it.
+Name: "desktopicon"; Description: "Put a Whistle icon on the desktop"; Check: FirstInstallation
+Name: "autostart"; Description: "Start Whistle when Windows starts, in the tray (the dictation key only works while Whistle runs)"; Check: FirstInstallation
 
 [InstallDelete]
 ; A new version brings its own runtime; files of the old one must not stay beside it.
@@ -117,7 +118,7 @@ begin
   Result := '"' + ExpandConstant('{app}\{#AppExe}') + '" --hidden';
 end;
 
-function OfferStartWithWindows(): Boolean;
+function FirstInstallation(): Boolean;
 begin
   if Prepared then
     Result := not WasInstalled

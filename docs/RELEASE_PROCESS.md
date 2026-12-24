@@ -27,8 +27,8 @@ models do not belong in a commit.
    model other than the three bundled ones (models added with
    `Build.ps1 -LocalModels` or downloaded into the build folder), and generates
    `SHA256SUMS.txt` alongside the ZIP.
-6. Read the ZIP size the script prints. GitHub does not accept a release file of
-   2 GiB or more; the script warns at that size but does not stop.
+6. Read the ZIP size the script prints. A release file must stay under 2 GiB, the
+   limit of the release host; the script warns at that size but does not stop.
 7. Build the Setup program with `scripts/BuildInstaller.ps1` (it needs Inno Setup 6).
    The script checks the ZIP of step 5 against `SHA256SUMS.txt` and unpacks it, so
    Setup installs exactly the files of the portable release, and writes
@@ -46,19 +46,18 @@ models do not belong in a commit.
 
 ## Publish
 
-Commit the reviewed source and documentation on `main`, wait for CI, and create
-an annotated `v<version>` tag. Publish a GitHub release from that tag with the
+Commit the reviewed source and documentation on `main` after the full test suite
+and the linter have passed on that source; nothing runs them for you after a
+push. Create an annotated `v<version>` tag. Publish a release from that tag with the
 portable ZIP, its checksum file, the Setup program and its `.sha256` file as
 assets. Use the corresponding changelog entry
 as the basis for release notes, including the early-release status and remaining
 manual desktop validation.
 
-Repository: https://github.com/smafnan/whistle
-
 Do not overwrite an existing version's assets or move a published tag to different
 source. Correct a published release with a new version. Tag creation, pushes,
-and release publication are explicit maintainer actions; the CI workflow does
-not automatically publish releases.
+and release publication are explicit maintainer actions; nothing publishes a
+release automatically.
 
 ## Licenses and integrity
 
